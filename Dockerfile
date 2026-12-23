@@ -9,6 +9,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
 COPY data ./data
+COPY .streamlit/config.toml ./.streamlit/config.toml
 RUN pip install --upgrade pip && pip install .
 
 EXPOSE 8000 8501

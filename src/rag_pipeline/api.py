@@ -1,28 +1,55 @@
 # api.py: exposes authenticated FastAPI endpoints for ingestion, retrieval, and grounded answers
 
+import logging
 import secrets
-from typing import Annotated, Literal
+import threading
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, Field, field_validator
+from openai import OpenAIError
+from pydantic import BaseModel
 from starlette.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from rag_pipeline.chunking import ChunkStrategy
 from rag_pipeline.config import Settings
-from rag_pipeline.models import AnswerResponse, DocumentInfo, IngestionResult
+from rag_pipeline.documents import safe_filename
+from rag_pipeline.errors import describe_error
+from rag_pipeline.models import (
+    AnswerResponse,
+    AskRequest,
+    CompareResponse,
+    DocumentInfo,
+    IngestionResult,
+)
 from rag_pipeline.service import RAGService
+
+logger = logging.getLogger(__name__)
 
 
 # Expose one optional API-key header so development can stay frictionless.
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-# Signal that a request exceeded the bounded ASGI body size.
-class RequestBodyTooLarge(Exception):
-    pass
+# Document the one error shape returned by every endpoint except field validation.
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Missing or invalid X-API-Key"},
+    502: {"model": ErrorResponse, "description": "The model provider rejected the request"},
+    503: {"model": ErrorResponse, "description": "Not configured, or provider quota reached"},
+    504: {"model": ErrorResponse, "description": "The model provider timed out"},
+}
+
+
+# Signal an oversized streamed body; FastAPI lets HTTP exceptions pass through body parsing.
+class RequestBodyTooLarge(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(413, "The request body exceeds the configured size limit.")
 
 
 # Reject oversized requests before multipart parsing can spool an unbounded upload.
@@ -72,7 +99,6 @@ class RequestBodyLimitMiddleware:
                 await response(scope, receive, send)
                 return
         received = 0
-        response_started = False
 
         # Count each ASGI request message without buffering the complete upload.
         async def limited_receive() -> Message:
@@ -84,47 +110,7 @@ class RequestBodyLimitMiddleware:
                     raise RequestBodyTooLarge
             return message
 
-        # Track whether the downstream app has already started its response.
-        async def tracked_send(message: Message) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
-        try:
-            await self.app(scope, limited_receive, tracked_send)
-        except RequestBodyTooLarge:
-            if response_started:
-                raise
-            response = JSONResponse(
-                {"detail": "The request body exceeds the configured size limit."},
-                status_code=413,
-            )
-            await response(scope, receive, send)
-
-
-# Validate user-facing question and stable conversation identifier fields.
-class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=4000)
-    retrieval_mode: Literal["hybrid", "dense", "sparse"] = "hybrid"
-    thread_id: str = Field(default="chat_session_1", min_length=1, max_length=128)
-
-    # Reject whitespace-only prompts and unsafe thread identifier characters.
-    @field_validator("question")
-    @classmethod
-    def validate_question(cls, value: str) -> str:
-        question = value.strip()
-        if not question:
-            raise ValueError("Question cannot be blank.")
-        return question
-
-    # Keep MemorySaver checkpoint identifiers simple and bounded.
-    @field_validator("thread_id")
-    @classmethod
-    def validate_thread_id(cls, value: str) -> str:
-        if not value.strip() or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for character in value):
-            raise ValueError("thread_id may contain only letters, numbers, '.', '_' and '-'.")
-        return value
+        await self.app(scope, limited_receive, send)
 
 
 # Build the API and enforce configured API keys outside the health endpoint.
@@ -136,6 +122,11 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
         version="1.0.0",
         description="Hybrid retrieval with grounded answers, citation verification, and confidence scoring.",
     )
+    # The last middleware added runs first, so CORS headers also cover size-limit rejections.
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        max_upload_bytes=configured.max_upload_bytes,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(configured.cors_origins),
@@ -143,108 +134,75 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "X-API-Key"],
     )
-    app.add_middleware(
-        RequestBodyLimitMiddleware,
-        max_upload_bytes=configured.max_upload_bytes,
-    )
     runtime = service
+    runtime_lock = threading.Lock()
+
+    # Log service failures and return the shared {"detail": message} error shape.
+    def handle_failure(request: Request, error: Exception) -> JSONResponse:
+        status_code, message = describe_error(error)
+        if status_code >= 500:
+            logger.error("%s %s failed", request.method, request.url.path, exc_info=error)
+        return JSONResponse({"detail": message}, status_code=status_code)
+
+    for error_type in (OpenAIError, OSError, RuntimeError, ValueError):
+        app.add_exception_handler(error_type, handle_failure)
 
     # Require a constant-time API key match when an API key is configured.
     def authorize(api_key: Annotated[str | None, Depends(api_key_header)]) -> None:
-        if configured.app_env == "production" and not configured.api_key:
-            raise HTTPException(status_code=503, detail="API authentication is not configured.")
-        if configured.api_key and (
-            api_key is None or not secrets.compare_digest(api_key, configured.api_key)
+        # Compare bytes because compare_digest rejects non-ASCII strings.
+        if configured.api_key and not secrets.compare_digest(
+            (api_key or "").encode("utf-8"), configured.api_key.encode("utf-8")
         ):
             raise HTTPException(status_code=401, detail="A valid X-API-Key header is required.")
 
-    # Resolve the shared service lazily and return setup errors as explicit service failures.
+    # Build the shared service once, on the first request that needs it.
     def get_runtime() -> RAGService:
         nonlocal runtime
-        if runtime is None:
-            try:
+        with runtime_lock:
+            if runtime is None:
                 runtime = RAGService(configured)
-            except (RuntimeError, ValueError) as error:
-                raise HTTPException(status_code=503, detail=str(error)) from error
-        return runtime
+            return runtime
 
     # Report process readiness without exposing private configuration.
     @app.get("/healthz", tags=["operations"])
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    # Group the authenticated endpoints; plain functions run in FastAPI's worker threads.
+    router = APIRouter(
+        prefix="/v1", dependencies=[Depends(authorize)], responses=ERROR_RESPONSES
+    )
+
     # Return the current indexed-document inventory.
-    @app.get("/v1/documents", response_model=list[DocumentInfo], dependencies=[Depends(authorize)])
+    @router.get("/documents")
     def documents() -> list[DocumentInfo]:
-        try:
-            return get_runtime().knowledge_base.list_documents()
-        except HTTPException:
-            raise
-        except (OSError, RuntimeError, ValueError) as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
+        return get_runtime().knowledge_base.list_documents()
 
     # Ingest one bounded Markdown, text, HTML, or PDF upload.
-    @app.post(
-        "/v1/ingest",
-        response_model=IngestionResult,
-        dependencies=[Depends(authorize)],
-    )
-    async def ingest(
+    @router.post("/ingest", responses={413: {"model": ErrorResponse}})
+    def ingest(
         file: Annotated[UploadFile, File()],
-        strategy: Annotated[Literal["fixed", "recursive", "semantic"], Form()] = "recursive",
+        strategy: Annotated[ChunkStrategy, Form()] = "recursive",
     ) -> IngestionResult:
-        if not file.filename:
-            raise HTTPException(status_code=400, detail="An upload filename is required.")
-        content = await file.read(configured.max_upload_bytes + 1)
+        filename = safe_filename(file.filename or "")
+        content = file.file.read(configured.max_upload_bytes + 1)
         if len(content) > configured.max_upload_bytes:
-            raise HTTPException(status_code=413, detail="The uploaded document exceeds the size limit.")
-        try:
-            return await run_in_threadpool(
-                get_runtime().knowledge_base.ingest, file.filename, content, strategy
+            raise HTTPException(
+                status_code=413, detail="The uploaded document exceeds the size limit."
             )
-        except HTTPException:
-            raise
-        except (OSError, RuntimeError, ValueError) as error:
-            raise HTTPException(status_code=422, detail=str(error)) from error
+        return get_runtime().knowledge_base.ingest(filename, content, strategy)
 
     # Retrieve and answer one question with source-level evidence and quality scores.
-    @app.post(
-        "/v1/ask",
-        response_model=AnswerResponse,
-        dependencies=[Depends(authorize)],
-    )
-    async def ask(request: AskRequest) -> AnswerResponse:
-        try:
-            return await run_in_threadpool(
-                get_runtime().ask,
-                request.question,
-                request.retrieval_mode,
-                request.thread_id,
-            )
-        except HTTPException:
-            raise
-        except (OSError, RuntimeError, ValueError) as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
+    @router.post("/ask")
+    def ask(request: AskRequest) -> AnswerResponse:
+        return get_runtime().ask(request.question, request.retrieval_mode, request.thread_id)
 
     # Run dense-only and hybrid retrieval separately for dashboard comparison.
-    @app.post(
-        "/v1/compare",
-        response_model=dict[str, AnswerResponse],
-        dependencies=[Depends(authorize)],
-    )
-    async def compare(request: AskRequest) -> dict[str, AnswerResponse]:
-        runtime_service = get_runtime()
-        try:
-            hybrid, dense = await run_in_threadpool(
-                lambda: (
-                    runtime_service.ask(request.question, "hybrid", f"{request.thread_id}-hybrid"),
-                    runtime_service.ask(request.question, "dense", f"{request.thread_id}-dense"),
-                )
-            )
-            return {"hybrid": hybrid, "dense": dense}
-        except (OSError, RuntimeError, ValueError) as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
+    @router.post("/compare")
+    def compare(request: AskRequest) -> CompareResponse:
+        return get_runtime().compare(request.question, request.thread_id)
 
+    app.include_router(router)
     return app
 
 

@@ -67,7 +67,7 @@ def evaluate_strategy(
             totals["retrieval_relevance"].append(retrieval_relevance)
             totals["citation_accuracy"].append(citation_accuracy)
             totals["citation_coverage"].append(
-                result.confidence_breakdown["citation_coverage"]
+                result.confidence_breakdown.citation_coverage
             )
             case_results.append(
                 {
@@ -78,7 +78,7 @@ def evaluate_strategy(
                     "faithfulness": faithfulness.model_dump(),
                     "retrieval_relevance": retrieval_relevance,
                     "citation_accuracy": citation_accuracy,
-                    "citation_coverage": result.confidence_breakdown["citation_coverage"],
+                    "citation_coverage": result.confidence_breakdown.citation_coverage,
                     "retrieved_sources": sorted(actual_sources),
                     "insufficient_context": result.insufficient_context,
                 }

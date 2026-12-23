@@ -19,6 +19,7 @@ from rag_pipeline.chunking import ChunkStrategy, chunk_sections
 from rag_pipeline.config import Settings
 from rag_pipeline.documents import load_document
 from rag_pipeline.embeddings import EmbeddingProvider
+from rag_pipeline.errors import InvalidDocumentError
 from rag_pipeline.models import Chunk, DocumentInfo, IngestionResult
 
 
@@ -149,9 +150,8 @@ class KnowledgeBase:
     # Replace one named document, chunk it, skip near-duplicates, and commit both indexes together.
     def ingest(self, filename: str, content: bytes, strategy: ChunkStrategy) -> IngestionResult:
         if not content:
-            raise ValueError("The uploaded document is empty.")
+            raise InvalidDocumentError("The uploaded document is empty.")
         digest = hashlib.sha256(content).hexdigest()
-        self._save_raw(filename, digest, content)
         sections = load_document(filename, content)
         drafts = chunk_sections(
             sections,
@@ -163,7 +163,7 @@ class KnowledgeBase:
         )
         drafts = [draft for draft in drafts if draft.text.strip()]
         if not drafts:
-            raise ValueError("The document contains no extractable text.")
+            raise InvalidDocumentError("The document contains no extractable text.")
         with self._write_lock:
             previous = self._snapshot
             retained = [chunk for chunk in previous.chunks if chunk.source != filename]
@@ -250,6 +250,7 @@ class KnowledgeBase:
                 ingested_at=datetime.now(timezone.utc).isoformat(),
             )
             documents[filename] = document
+            self._save_raw(filename, digest, content)
             snapshot = self._commit(all_chunks, all_vectors, documents)
             self._snapshot = snapshot
             return IngestionResult(

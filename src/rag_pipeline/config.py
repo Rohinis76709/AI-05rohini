@@ -1,11 +1,18 @@
 # config.py: loads validated runtime settings from environment variables and .env
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import math
 import os
 from pathlib import Path
+from typing import TypeVar
 
 from dotenv import load_dotenv
+
+from rag_pipeline.errors import ConfigurationError
+
+
+Number = TypeVar("Number", int, float)
 
 
 # Load local environment values without overriding values supplied by the process.
@@ -22,17 +29,28 @@ def _read_bool(name: str, default: bool) -> bool:
         return True
     if normalized in {"false", "0", "no"}:
         return False
-    raise ValueError(f"{name} must be true or false.")
+    raise ConfigurationError(f"{name} must be true or false.")
+
+
+# Parse a numeric environment setting and name the variable when it is malformed.
+def _read_number(name: str, default: Number, parse: Callable[[str], Number]) -> Number:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return parse(value)
+    except ValueError as error:
+        raise ConfigurationError(f"{name} must be a valid {parse.__name__}.") from error
 
 
 # Store the configuration shared by the API, indexer, evaluator, and dashboard.
 @dataclass(frozen=True)
 class Settings:
     app_env: str
-    openai_api_key: str | None
+    openai_api_key: str | None = field(repr=False)
     chat_model: str
     embedding_model: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     data_dir: Path
     chunk_size: int
     chunk_overlap: int
@@ -61,23 +79,23 @@ class Settings:
             embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
             api_key=os.getenv("API_KEY") or None,
             data_dir=Path(os.getenv("DATA_DIR", "data/runtime")).expanduser(),
-            chunk_size=int(os.getenv("CHUNK_SIZE", "900")),
-            chunk_overlap=int(os.getenv("CHUNK_OVERLAP", "150")),
-            semantic_similarity_threshold=float(os.getenv("SEMANTIC_SIMILARITY_THRESHOLD", "0.72")),
-            deduplication_threshold=float(os.getenv("DEDUPLICATION_THRESHOLD", "0.95")),
-            dense_weight=float(os.getenv("DENSE_WEIGHT", "0.7")),
-            sparse_weight=float(os.getenv("SPARSE_WEIGHT", "0.3")),
-            rrf_k=int(os.getenv("RRF_K", "60")),
-            dense_top_k=int(os.getenv("DENSE_TOP_K", "10")),
-            sparse_top_k=int(os.getenv("SPARSE_TOP_K", "10")),
-            rerank_top_k=int(os.getenv("RERANK_TOP_K", "20")),
-            final_top_k=int(os.getenv("FINAL_TOP_K", "5")),
+            chunk_size=_read_number("CHUNK_SIZE", 900, int),
+            chunk_overlap=_read_number("CHUNK_OVERLAP", 150, int),
+            semantic_similarity_threshold=_read_number("SEMANTIC_SIMILARITY_THRESHOLD", 0.72, float),
+            deduplication_threshold=_read_number("DEDUPLICATION_THRESHOLD", 0.95, float),
+            dense_weight=_read_number("DENSE_WEIGHT", 0.7, float),
+            sparse_weight=_read_number("SPARSE_WEIGHT", 0.3, float),
+            rrf_k=_read_number("RRF_K", 60, int),
+            dense_top_k=_read_number("DENSE_TOP_K", 10, int),
+            sparse_top_k=_read_number("SPARSE_TOP_K", 10, int),
+            rerank_top_k=_read_number("RERANK_TOP_K", 20, int),
+            final_top_k=_read_number("FINAL_TOP_K", 5, int),
             reranker_enabled=_read_bool("RERANKER_ENABLED", True),
             reranker_model=os.getenv(
                 "RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"
             ),
-            min_retrieval_confidence=float(os.getenv("MIN_RETRIEVAL_CONFIDENCE", "0.4")),
-            max_upload_bytes=int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024))),
+            min_retrieval_confidence=_read_number("MIN_RETRIEVAL_CONFIDENCE", 0.4, float),
+            max_upload_bytes=_read_number("MAX_UPLOAD_BYTES", 10 * 1024 * 1024, int),
             cors_origins=tuple(
                 origin.strip()
                 for origin in os.getenv("CORS_ORIGINS", "http://localhost:8501").split(",")
@@ -85,11 +103,11 @@ class Settings:
             ),
         )
         if settings.chunk_size <= 0 or not 0 <= settings.chunk_overlap < settings.chunk_size:
-            raise ValueError("CHUNK_SIZE must be positive and CHUNK_OVERLAP smaller than CHUNK_SIZE.")
+            raise ConfigurationError("CHUNK_SIZE must be positive and CHUNK_OVERLAP smaller than CHUNK_SIZE.")
         if settings.dense_weight < 0 or settings.sparse_weight < 0:
-            raise ValueError("Retrieval weights cannot be negative.")
+            raise ConfigurationError("Retrieval weights cannot be negative.")
         if settings.dense_weight + settings.sparse_weight <= 0:
-            raise ValueError("At least one retrieval weight must be positive.")
+            raise ConfigurationError("At least one retrieval weight must be positive.")
         numeric_settings = (
             settings.dense_weight,
             settings.sparse_weight,
@@ -98,30 +116,30 @@ class Settings:
             settings.min_retrieval_confidence,
         )
         if not all(math.isfinite(value) for value in numeric_settings):
-            raise ValueError("Retrieval weights and thresholds must be finite numbers.")
+            raise ConfigurationError("Retrieval weights and thresholds must be finite numbers.")
         if not 0 < settings.deduplication_threshold <= 1:
-            raise ValueError("DEDUPLICATION_THRESHOLD must be in (0, 1].")
+            raise ConfigurationError("DEDUPLICATION_THRESHOLD must be in (0, 1].")
         if not 0 < settings.semantic_similarity_threshold <= 1:
-            raise ValueError("SEMANTIC_SIMILARITY_THRESHOLD must be in (0, 1].")
+            raise ConfigurationError("SEMANTIC_SIMILARITY_THRESHOLD must be in (0, 1].")
         if not 0 <= settings.min_retrieval_confidence <= 1:
-            raise ValueError("MIN_RETRIEVAL_CONFIDENCE must be in [0, 1].")
+            raise ConfigurationError("MIN_RETRIEVAL_CONFIDENCE must be in [0, 1].")
         if settings.final_top_k < 1 or settings.rerank_top_k < settings.final_top_k:
-            raise ValueError("RERANK_TOP_K must be at least FINAL_TOP_K, which must be positive.")
+            raise ConfigurationError("RERANK_TOP_K must be at least FINAL_TOP_K, which must be positive.")
         if settings.dense_top_k < 1 or settings.sparse_top_k < 1 or settings.rrf_k < 1:
-            raise ValueError("Dense/sparse top-k and RRF_K must be positive.")
+            raise ConfigurationError("Dense/sparse top-k and RRF_K must be positive.")
         if settings.app_env not in {"development", "test", "production"}:
-            raise ValueError("APP_ENV must be development, test, or production.")
+            raise ConfigurationError("APP_ENV must be development, test, or production.")
         if settings.max_upload_bytes <= 0:
-            raise ValueError("MAX_UPLOAD_BYTES must be positive.")
+            raise ConfigurationError("MAX_UPLOAD_BYTES must be positive.")
         if settings.app_env == "production" and "*" in settings.cors_origins:
-            raise ValueError("Production CORS_ORIGINS must not contain '*'.")
+            raise ConfigurationError("Production CORS_ORIGINS must not contain '*'.")
         return settings
 
     # Prevent an accidentally public API or unconfigured production model from starting.
     def validate_production(self) -> None:
         if self.app_env == "production" and not self.api_key:
-            raise ValueError("API_KEY is required when APP_ENV=production.")
+            raise ConfigurationError("API_KEY is required when APP_ENV=production.")
         if self.app_env == "production" and self.api_key and len(self.api_key) < 32:
-            raise ValueError("Production API_KEY must contain at least 32 characters.")
+            raise ConfigurationError("Production API_KEY must contain at least 32 characters.")
         if self.app_env == "production" and not self.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required when APP_ENV=production.")
+            raise ConfigurationError("OPENAI_API_KEY is required when APP_ENV=production.")

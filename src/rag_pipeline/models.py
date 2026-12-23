@@ -1,8 +1,16 @@
 # models.py: defines typed document, retrieval, citation, and API response objects
 
 from typing import Annotated, Literal
+import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+RetrievalMode = Literal["hybrid", "dense", "sparse"]
+
+
+# Create an unguessable conversation identifier so callers never share history by default.
+def new_thread_id() -> str:
+    return uuid.uuid4().hex
 
 
 # Append new checkpoint history while retaining only the most recent 20 exchanges.
@@ -46,7 +54,7 @@ class CitationCheck(BaseModel):
 class AnswerState(BaseModel):
     question: str
     thread_id: str = "chat_session_1"
-    retrieval_mode: Literal["hybrid", "dense", "sparse"] = "hybrid"
+    retrieval_mode: RetrievalMode = "hybrid"
     history: Annotated[list[str], merge_history] = Field(default_factory=list)
     retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
     answer: str = ""
@@ -59,18 +67,57 @@ class AnswerState(BaseModel):
     documents_to_check: list[str] = Field(default_factory=list)
 
 
+# Validate one question identically for the HTTP API and the embedded dashboard.
+class AskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=4000)
+    retrieval_mode: RetrievalMode = Field(
+        default="hybrid", description="Ignored by /v1/compare, which runs hybrid and dense."
+    )
+    thread_id: str = Field(
+        default_factory=new_thread_id,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._-]+$",
+        description="Send the thread_id from an earlier response to continue that conversation.",
+    )
+
+    # Reject whitespace-only prompts.
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        question = value.strip()
+        if not question:
+            raise ValueError("Question cannot be blank.")
+        return question
+
+
+# Expose the three bounded signals that make up the overall confidence score.
+class ConfidenceBreakdown(BaseModel):
+    retrieval_confidence: float = Field(ge=0, le=1)
+    citation_coverage: float = Field(ge=0, le=1)
+    answer_completeness: float = Field(ge=0, le=1)
+
+
 # Return source citations, scores, and retrieval evidence to API clients.
 class AnswerResponse(BaseModel):
     question: str
     answer: str
-    retrieval_mode: Literal["hybrid", "dense", "sparse"]
+    retrieval_mode: RetrievalMode
     citations: list[CitationCheck]
     retrieved_chunks: list[RetrievedChunk]
-    confidence: float
-    confidence_breakdown: dict[str, float]
+    confidence: float = Field(ge=0, le=1)
+    confidence_breakdown: ConfidenceBreakdown
     insufficient_context: bool
     documents_to_check: list[str]
     thread_id: str
+
+
+# Return hybrid and dense-only answers to the same question.
+class CompareResponse(BaseModel):
+    hybrid: AnswerResponse
+    dense: AnswerResponse
 
 
 # Expose one document's indexed and source-file provenance.

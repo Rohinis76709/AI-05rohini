@@ -10,6 +10,7 @@ from rank_bm25 import BM25Okapi
 
 from rag_pipeline.config import Settings
 from rag_pipeline.embeddings import EmbeddingProvider
+from rag_pipeline.errors import ConfigurationError
 from rag_pipeline.models import RetrievedChunk
 from rag_pipeline.storage import IndexSnapshot, KnowledgeBase
 
@@ -56,8 +57,9 @@ class CrossEncoderReranker:
 
                         self._model = CrossEncoder(self.model_name)
                     except Exception as error:
-                        raise RuntimeError(
-                            f"Unable to load reranker model {self.model_name!r}."
+                        raise ConfigurationError(
+                            f"Unable to load reranker model {self.model_name!r}. "
+                            "Install sentence-transformers or set RERANKER_ENABLED=false."
                         ) from error
         pairs = [(query, item.chunk.text) for item in candidates]
         try:

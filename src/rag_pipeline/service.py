@@ -4,7 +4,14 @@ from rag_pipeline.config import Settings
 from rag_pipeline.embeddings import EmbeddingProvider, OpenAIEmbeddingProvider
 from rag_pipeline.generation import AnswerGenerator
 from rag_pipeline.graph import build_graph
-from rag_pipeline.models import AnswerResponse, AnswerState
+from rag_pipeline.models import (
+    AnswerResponse,
+    AnswerState,
+    CompareResponse,
+    ConfidenceBreakdown,
+    RetrievalMode,
+    new_thread_id,
+)
 from rag_pipeline.retrieval import CrossEncoderReranker, HybridRetriever
 from rag_pipeline.storage import KnowledgeBase
 
@@ -40,9 +47,10 @@ class RAGService:
     def ask(
         self,
         question: str,
-        retrieval_mode: str = "hybrid",
-        thread_id: str = "chat_session_1",
+        retrieval_mode: RetrievalMode = "hybrid",
+        thread_id: str | None = None,
     ) -> AnswerResponse:
+        thread_id = thread_id or new_thread_id()
         initial = AnswerState(
             question=question,
             thread_id=thread_id,
@@ -60,12 +68,19 @@ class RAGService:
             citations=state.citation_checks,
             retrieved_chunks=state.retrieved_chunks,
             confidence=state.confidence,
-            confidence_breakdown={
-                "retrieval_confidence": state.retrieval_confidence,
-                "citation_coverage": state.citation_coverage,
-                "answer_completeness": state.answer_completeness,
-            },
+            confidence_breakdown=ConfidenceBreakdown(
+                retrieval_confidence=state.retrieval_confidence,
+                citation_coverage=state.citation_coverage,
+                answer_completeness=state.answer_completeness,
+            ),
             insufficient_context=state.insufficient_context,
             documents_to_check=state.documents_to_check,
             thread_id=state.thread_id,
+        )
+
+    # Answer once per retrieval mode, keeping each mode's conversation history separate.
+    def compare(self, question: str, thread_id: str) -> CompareResponse:
+        return CompareResponse(
+            hybrid=self.ask(question, "hybrid", f"{thread_id}-hybrid"),
+            dense=self.ask(question, "dense", f"{thread_id}-dense"),
         )

@@ -115,7 +115,8 @@ Open the dashboard at <http://localhost:8501>. The API health check is <http://l
 ### 3. Use the application
 
 - Ask questions in the dashboard. Answers include retrieved evidence, citations, confidence breakdowns, and citation-verification results.
-- Turn on **Compare hybrid retrieval with dense-only retrieval** to see those two answers side by side.
+- Choose a **Search mode** in the sidebar: hybrid, semantic only (dense), keyword only (sparse), or a comparison of hybrid and semantic answers in tabs.
+- Follow-up questions keep their context. **New conversation** starts a fresh one.
 - To ingest another Markdown, text, HTML, or PDF file, open <http://localhost:8000/docs>, expand `POST /v1/ingest`, select the file and chunking strategy, then execute the request. The API also supports `/v1/documents`, `/v1/ask`, and `/v1/compare`.
 - The default reranker downloads its cross-encoder model the first time it is used; that first query may need network access. Set `RERANKER_ENABLED=false` in `.env` to disable it for a lightweight local run, then restart the API.
 - To rebuild embeddings from the documents already indexed, run `python -m rag_pipeline.reindex`. This also requires the API key for OpenAI embeddings.
@@ -145,7 +146,7 @@ python -m pytest
 
 ### Compare retrieval modes
 
-The dashboard toggle compares **hybrid** (dense + BM25 with fusion) against **dense-only** for the same question. `POST /v1/compare` returns both results. To query sparse-only retrieval as well, use `POST /v1/ask` in the API docs and choose `sparse`; the endpoint also accepts `hybrid` and `dense`.
+The dashboard's **Search mode** offers hybrid, dense, and sparse retrieval, plus a comparison of **hybrid** (dense + BM25 with fusion) against **dense-only** for the same question. `POST /v1/compare` returns both results. `POST /v1/ask` accepts `hybrid`, `dense`, or `sparse` as `retrieval_mode`.
 
 For example, with the API running in local development mode and no `API_KEY` configured:
 
@@ -205,6 +206,20 @@ See the [project recreation guide](./docs/PROJECT_RECREATION_GUIDE.md) and [case
 - `POST /v1/ingest`: multipart document upload and chunking strategy.
 - `POST /v1/ask`: grounded answer with citations, retrieved chunks, and confidence.
 - `POST /v1/compare`: hybrid and dense-only responses for the same question.
+
+`/v1/ask` and `/v1/compare` reject unknown fields. Omitting `thread_id` starts a new conversation; to continue one, send the `thread_id` returned by `/v1/ask`.
+
+Errors return `{"detail": "message"}`, except field validation, where `detail` is FastAPI's list of field errors. The embedded dashboard shows the same messages.
+
+| Status | Meaning |
+|---|---|
+| 401 | Missing or invalid `X-API-Key` |
+| 413 | Request or upload is too large |
+| 422 | Invalid fields, or an unsupported or unreadable document |
+| 500 | Unexpected failure; details are only in the server logs |
+| 502 | OpenAI rejected the request or could not be reached |
+| 503 | Missing or invalid configuration, or the OpenAI rate limit or quota was reached |
+| 504 | OpenAI timed out |
 
 Set `API_KEY` to require `X-API-Key` authentication. Production startup requires both `API_KEY` (at least 32 characters) and `OPENAI_API_KEY`, and rejects wildcard CORS. Uploads are size-limited; raw uploads and immutable index generations are stored under `DATA_DIR`.
 

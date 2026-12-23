@@ -5,6 +5,7 @@ import numpy as np
 from langchain_openai import ChatOpenAI
 
 from rag_pipeline.config import Settings
+from rag_pipeline.errors import ConfigurationError
 
 
 # Define the small interface used by semantic chunking, indexing, and query retrieval.
@@ -19,7 +20,7 @@ class EmbeddingProvider:
 
 
 # Create the interview-rule one-line OpenAI chat helper for shared application use.
-def llm() -> ChatOpenAI: return ChatOpenAI(model=Settings.from_env().chat_model, temperature=0)
+def llm() -> ChatOpenAI: return ChatOpenAI(model=Settings.from_env().chat_model, temperature=0, timeout=60)
 
 
 # Wrap OpenAI's text-embedding-3-small-compatible endpoint behind the local interface.
@@ -27,12 +28,13 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
     # Initialize the OpenAI embeddings client without embedding or downloading anything.
     def __init__(self, settings: Settings):
         if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is required for embedding and generation.")
+            raise ConfigurationError("OPENAI_API_KEY is required for embedding and generation.")
         from langchain_openai import OpenAIEmbeddings
 
         self.client = OpenAIEmbeddings(
             model=settings.embedding_model,
             api_key=settings.openai_api_key,
+            timeout=60,
         )
 
     # Embed documents in bounded batches to avoid oversized API requests.

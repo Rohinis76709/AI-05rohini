@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 from rag_pipeline.config import Settings
 from rag_pipeline.embeddings import llm
+from rag_pipeline.errors import ConfigurationError
 from rag_pipeline.models import CitationCheck, EvaluationScore, RetrievedChunk
 
 
@@ -32,7 +33,7 @@ class AnswerGenerator:
     # Construct one reusable deterministic model client with citation and completeness judges.
     def __init__(self, settings: Settings):
         if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is required for answer generation.")
+            raise ConfigurationError("OPENAI_API_KEY is required for answer generation.")
         self.client = llm()
         self.citation_judge = self.client.with_structured_output(CitationVerdict)
         self.completeness_judge = self.client.with_structured_output(CompletenessVerdict)

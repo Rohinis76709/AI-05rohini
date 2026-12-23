@@ -1,13 +1,13 @@
 # documents.py: loads supported file formats and extracts clean text with section metadata
 
 from dataclasses import dataclass
-from html.parser import HTMLParser
 from pathlib import PurePath
 import re
 
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
+
+from rag_pipeline.errors import InvalidDocumentError
 
 
 # Keep extracted text associated with the source heading and optional PDF page.
@@ -70,26 +70,38 @@ def _pdf_sections(content: bytes) -> list[DocumentSection]:
 
     try:
         reader = PdfReader(io.BytesIO(content), strict=True)
-    except PdfReadError as error:
-        raise ValueError("The uploaded PDF is malformed or encrypted.") from error
-    sections = [
-        DocumentSection(None, page.extract_text() or "", page_number=index + 1)
-        for index, page in enumerate(reader.pages)
-    ]
+        sections = [
+            DocumentSection(None, page.extract_text() or "", page_number=index + 1)
+            for index, page in enumerate(reader.pages)
+        ]
+    # Malformed PDFs can fail while pages are read, with errors beyond pypdf's own types.
+    except Exception as error:
+        raise InvalidDocumentError("The uploaded PDF is malformed or encrypted.") from error
     return [section for section in sections if section.text.strip()]
+
+
+# Reduce a client-supplied filename to a printable basename used as the citation source.
+def safe_filename(filename: str) -> str:
+    basename = PurePath(filename.replace("\\", "/")).name
+    name = "".join(character for character in basename if character.isprintable()).strip()
+    if not name:
+        raise InvalidDocumentError("An upload filename is required.")
+    if len(name) > 255:
+        raise InvalidDocumentError("The upload filename must be at most 255 characters.")
+    return name
 
 
 # Convert a supported upload into normalized sections without executing document content.
 def load_document(filename: str, content: bytes) -> list[DocumentSection]:
     suffix = PurePath(filename).suffix.lower()
     if suffix not in {".md", ".markdown", ".txt", ".html", ".htm", ".pdf"}:
-        raise ValueError(f"Unsupported file type {suffix or '(no extension)'}; use Markdown, text, HTML, or PDF.")
+        raise InvalidDocumentError(f"Unsupported file type {suffix or '(no extension)'}; use Markdown, text, HTML, or PDF.")
     if suffix == ".pdf":
         return _pdf_sections(content)
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as error:
-        raise ValueError(f"{filename} is not valid UTF-8 text.") from error
+        raise InvalidDocumentError(f"{filename} is not valid UTF-8 text.") from error
     if suffix in {".md", ".markdown"}:
         sections = _markdown_sections(text)
     elif suffix in {".html", ".htm"}:
