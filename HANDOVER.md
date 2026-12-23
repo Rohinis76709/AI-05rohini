@@ -4,11 +4,11 @@
 
 | Item | Value |
 |---|---|
-| App URL | _To be added_ |
+| App URL | Available from the owner |
 | Repository | [Rohinis76709/AI-05rohini](https://github.com/Rohinis76709/AI-05rohini) |
 | Branch | `main` |
 | Main file path | `streamlit_app.py` |
-| Python version | 3.12 (recommended; confirm in the app's settings) |
+| Python version | 3.12 |
 | Dependencies | `requirements.txt` (pinned versions) |
 | Final code commit | `c4e8f0730462e815379b169f3a1c186958b812a4` (later commits only update this note) |
 
