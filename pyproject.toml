@@ -47,6 +47,9 @@ package-dir = {"" = "src"}
 where = ["src"]
 include = ["rag_pipeline*"]
 
+[tool.setuptools.package-data]
+rag_pipeline = ["ui.css"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

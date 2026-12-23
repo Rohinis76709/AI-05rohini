@@ -1,15 +1,21 @@
 [theme]
-primaryColor = "#4f46e5"
-baseRadius = "0.75rem"
-borderColor = "#e2e8f0"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f8fafc"
+base = "light"
+primaryColor = "#2456e6"
+backgroundColor = "#f8fafc"
+secondaryBackgroundColor = "#ffffff"
 textColor = "#0f172a"
+borderColor = "#dfe5ec"
+codeBackgroundColor = "#f1f5f9"
+baseRadius = "0.5rem"
 showWidgetBorder = true
 
 [theme.sidebar]
-backgroundColor = "#f8fafc"
+backgroundColor = "#f1f5f9"
 secondaryBackgroundColor = "#ffffff"
+borderColor = "#dfe5ec"
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false

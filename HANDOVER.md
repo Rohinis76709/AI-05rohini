@@ -1,6 +1,6 @@
 # AI-05 Hybrid RAG Studio: Deployment Handover
 
-**Status:** Live on Streamlit Community Cloud. The owner reported that all 7 live checks passed.
+**Status:** Live on Streamlit Community Cloud. The owner reported that all 7 live checks passed before the later dashboard redesign, so repeat them after it deploys.
 
 | Item | Value |
 |---|---|
@@ -10,7 +10,7 @@
 | Main file path | `streamlit_app.py` |
 | Python version | 3.12 (recommended; confirm in the app's settings) |
 | Dependencies | `requirements.txt` (pinned versions) |
-| Final code commit | `1813f443928f89a31b9eb0b8cfe2d79044c894f2` (this note was added afterwards) |
+| Version | Latest commit on `main` |
 
 ## Secrets
 
@@ -27,7 +27,7 @@ Set these in the app's **Settings > Secrets**, never in Git.
 
 ## Testing
 
-All 37 automated tests pass on Python 3.12 and 3.14.
+All 43 automated tests pass on Python 3.12 and 3.14.
 
 ## Known limits
 

@@ -1,0 +1,153 @@
+/* ui.css: layout and component styling that Streamlit's theme settings cannot express */
+
+:root {
+  --accent: #2456e6;
+  --accent-soft: #eef3ff;
+  --surface: #ffffff;
+  --line: #dfe5ec;
+  --muted: #526077;
+  --bar: 3.25rem;
+  --column: 58rem;
+  --mono: "Source Code Pro", ui-monospace, Consolas, monospace;
+}
+
+/* Top bar: Streamlit's header provides the full-width strip and the sidebar button. */
+[data-testid="stHeader"] {
+  height: var(--bar);
+  min-height: var(--bar);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.st-key-topbar {
+  position: fixed;
+  top: 0;
+  z-index: 999991;
+  width: auto;
+  height: var(--bar);
+  justify-content: center;
+  pointer-events: none;
+}
+.topbar { display: flex; align-items: center; gap: 0.625rem; white-space: nowrap; }
+.topbar-mark {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 0.375rem;
+  background: var(--accent);
+  color: #fff;
+  font: 600 0.75rem/1 var(--mono);
+}
+.topbar-name { font-weight: 600; font-size: 0.9375rem; }
+.topbar-mode {
+  padding-left: 0.625rem;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* Workspace column and pinned composer share one width so their edges line up. */
+[data-testid="stMainBlockContainer"] {
+  max-width: var(--column);
+  padding: calc(var(--bar) + 1.75rem) 2rem 2rem;
+}
+[data-testid="stBottomBlockContainer"] {
+  max-width: var(--column);
+  padding: 0.75rem 2rem 1.25rem;
+}
+[data-testid="stBottom"] > div { background: #f8fafc; border-top: 1px solid var(--line); }
+[data-testid="stChatInput"] > div { background: var(--surface); }
+[data-testid="stChatInput"]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); border-radius: 0.5rem; }
+
+.hero { padding: 1.5rem 0 0.75rem; }
+.hero h1 { margin: 0; padding: 0; font-size: 2rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; }
+.hero p { margin: 0.5rem 0 0; max-width: 40rem; color: var(--muted); font-size: 1rem; line-height: 1.5; text-wrap: balance; }
+.section { margin: 0; color: #334155; font-size: 0.8125rem; font-weight: 600; }
+.section span {
+  margin-left: 0.375rem;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 1rem;
+  background: #dfe5ec;
+  font: 500 0.75rem/1.4 var(--mono);
+}
+
+/* Prompt cards */
+.st-key-prompts button {
+  justify-content: flex-start;
+  min-height: 4rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 120ms, background-color 120ms, box-shadow 120ms;
+}
+.st-key-prompts button > div { justify-content: flex-start; }
+.st-key-prompts button .stMarkdownEllipsis,
+.st-key-prompts button p { overflow: visible; white-space: normal; }
+.st-key-prompts button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 8%);
+}
+
+/* Setup card */
+.st-key-setup {
+  padding: 1.25rem 1.5rem 1.5rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid #d97706;
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+/* Conversation: a tinted question followed by its answer card */
+[data-testid^="stChatMessageAvatar"] { display: none; }
+[data-testid="stChatMessage"] { padding: 0; background: transparent; }
+[class*="st-key-question-"] {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+[class*="st-key-question-"] p { font-weight: 600; }
+[class*="st-key-answer-"] {
+  margin-bottom: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+[class*="st-key-source-"] { padding: 0.75rem 0; border-top: 1px solid var(--line); gap: 0.375rem; }
+[class*="st-key-source-"][class*="-first"] { padding-top: 0; border-top: 0; }
+[class*="st-key-answer-"] [data-testid="stExpander"] summary { font-size: 0.875rem; }
+[class*="st-key-answer-"] [data-testid="stExpander"] summary:hover { background: #f8fafc; }
+[data-testid="stMetricValue"] { font: 500 1.25rem/1.4 var(--mono); }
+
+/* Sidebar */
+[data-testid="stSidebarHeader"] { height: var(--bar); margin: 0; padding-top: 0; padding-bottom: 0; }
+[data-testid="stSidebarUserContent"] { padding-top: 0.75rem; }
+[class*="st-key-side-"] { gap: 0.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+/* Theme borders are too faint to show an unselected radio button. */
+.st-key-side-mode [data-testid="stRadioOption"]:not([data-selected]) > div > div:first-child {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #7b8aa0;
+}
+.st-key-side-documents { border-bottom: 0; }
+
+/* Leave room for the reopen button where the column reaches the left edge. */
+@media (max-width: 1080px) {
+  .stApp:not(:has([data-testid="stSidebar"][data-collapsed="false"])) .st-key-topbar { left: 3.5rem; }
+}
+/* On phones the open sidebar covers the page, so the brand must not show through it. */
+@media (max-width: 768px) {
+  .stApp:has([data-testid="stSidebar"][data-collapsed="false"]) .st-key-topbar { visibility: hidden; }
+}
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding: calc(var(--bar) + 0.75rem) 1rem 1rem; }
+  [data-testid="stBottomBlockContainer"] { padding: 0.625rem 1rem 0.875rem; }
+  .hero { padding: 0.75rem 0 0.25rem; }
+  .hero h1 { font-size: 1.625rem; }
+  .topbar-mode { display: none; }
+  .st-key-prompts button { min-height: 3.25rem; }
+  .st-key-setup, [class*="st-key-answer-"] { padding: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) { .st-key-prompts button { transition: none; } }

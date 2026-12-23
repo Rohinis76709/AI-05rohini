@@ -115,7 +115,7 @@ Open the dashboard at <http://localhost:8501>. The API health check is <http://l
 ### 3. Use the application
 
 - Ask questions in the dashboard. Answers include retrieved evidence, citations, confidence breakdowns, and citation-verification results.
-- Choose a **Search mode** in the sidebar: hybrid, semantic only (dense), keyword only (sparse), or a comparison of hybrid and semantic answers in tabs.
+- Choose a **Search mode** in the sidebar: Hybrid, Semantic (dense), Keyword (sparse), or Compare, which shows Hybrid and Semantic answers side by side.
 - Follow-up questions keep their context. **New conversation** starts a fresh one.
 - To ingest another Markdown, text, HTML, or PDF file, open <http://localhost:8000/docs>, expand `POST /v1/ingest`, select the file and chunking strategy, then execute the request. The API also supports `/v1/documents`, `/v1/ask`, and `/v1/compare`.
 - The default reranker downloads its cross-encoder model the first time it is used; that first query may need network access. Set `RERANKER_ENABLED=false` in `.env` to disable it for a lightweight local run, then restart the API.

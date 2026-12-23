@@ -6,8 +6,15 @@ import pytest
 import requests
 from streamlit.testing.v1 import AppTest
 
-from rag_pipeline.models import AnswerResponse, ConfidenceBreakdown
+from rag_pipeline.models import (
+    AnswerResponse,
+    Chunk,
+    CitationCheck,
+    ConfidenceBreakdown,
+    RetrievedChunk,
+)
 from rag_pipeline.service import RAGService
+from rag_pipeline.storage import KnowledgeBase
 
 ENTRYPOINT = str(Path(__file__).resolve().parents[1] / "streamlit_app.py")
 
@@ -59,8 +66,13 @@ def _button(app: AppTest, label: str):
 # Verify a missing key produces guidance and disables input instead of crashing.
 def test_missing_key_shows_setup_guidance():
     app = _start()
-    assert "OPENAI_API_KEY" in app.warning[0].value
+    assert [tab.label for tab in app.tabs] == [
+        "Local file", "Environment variable", "Streamlit Cloud"
+    ]
+    assert any(".streamlit/secrets.toml" in item.value for item in app.markdown)
+    assert all("OPENAI_API_KEY" in item.value for item in app.code)
     assert app.chat_input[0].disabled
+    assert "How do we escalate a SEV1 incident?" not in [item.label for item in app.button]
 
 
 # Verify answers accumulate in one thread that separate visitors never share.
@@ -72,7 +84,7 @@ def test_conversation_is_kept_per_visitor(threads):
     assert not first.exception and not first.error
     assert len(first.chat_message) == 4 and len(second.chat_message) == 2
     assert threads[0] == threads[1] != threads[2]
-    assert any("costs \\$5 :violet-badge[1]" in item.value for item in first.markdown)
+    assert any("costs \\$5 :primary-badge[1]" in item.value for item in first.markdown)
     _button(first, "New conversation").click().run()
     assert not first.chat_message
     first.chat_input[0].set_value("Four?").run()
@@ -82,10 +94,10 @@ def test_conversation_is_kept_per_visitor(threads):
 # Verify suggested questions run and comparison shows both retrieval modes.
 def test_suggestion_and_comparison(threads):
     app = _start()
-    app.selectbox[0].set_value("compare").run()
+    app.radio[0].set_value("compare").run()
     _button(app, "How do we escalate a SEV1 incident?").click().run()
     assert not app.exception and not app.error
-    assert [tab.label for tab in app.tabs] == ["Hybrid", "Semantic only"]
+    assert [tab.label for tab in app.tabs] == ["Side by side", "Hybrid", "Semantic"]
     assert [thread.rsplit("-", 1)[1] for thread in threads] == ["hybrid", "dense"]
 
 
@@ -123,3 +135,76 @@ def test_api_mode_reports_errors_and_hides_configured_key(monkeypatch):
     app.chat_input[0].set_value("One?").run()
     assert sent[-1] == {"X-API-Key": "server-side-key"}
     assert app.error[0].value == "A valid X-API-Key header is required."
+
+
+# Verify each search mode explains itself and reaches the service unchanged.
+@pytest.mark.parametrize("mode, label", [
+    ("hybrid", "Hybrid"), ("dense", "Semantic"), ("sparse", "Keyword"),
+])
+def test_search_modes_reach_the_service(threads, mode, label):
+    app = _start()
+    app.radio[0].set_value(mode).run()
+    assert app.sidebar.caption[0].value
+    app.chat_input[0].set_value("One?").run()
+    assert not app.exception and not app.error
+    assert any(f"{mode} answer" in item.value for item in app.markdown)
+
+
+# Verify sources, citation checks, and scores render, including text that looks like markup.
+def test_evidence_cards_render_every_detail(monkeypatch, threads):
+    chunk = Chunk(
+        chunk_id="one", text="Costs $5 or $6.", source="policy.pdf", source_sha256="a" * 64,
+        chunk_index=0, section_heading="Pricing", page_number=2,
+        chunking_strategy="recursive", character_count=15,
+    )
+    original = RAGService.ask
+
+    def with_evidence(self, *args, **kwargs):
+        return original(self, *args, **kwargs).model_copy(update={
+            "retrieved_chunks": [RetrievedChunk(chunk=chunk, dense_score=0.5, rank=1)],
+            "citations": [
+                CitationCheck(claim="A", citation_number=1, source="policy.pdf", verified=True, rationale="Yes."),
+                CitationCheck(claim="B", citation_number=None, verified=False, rationale="No citation."),
+            ],
+        })
+
+    monkeypatch.setattr(RAGService, "ask", with_evidence)
+    app = _start()
+    app.radio[0].set_value("compare").run()
+    app.chat_input[0].set_value("One?").run()
+    assert not app.exception
+    labels = [item.label for item in app.expander]
+    assert labels.count("Sources (1)") == 4
+    assert labels.count("Citation checks (1 of 2 supported)") == 4
+    assert labels.count("Retrieval scores") == 4
+    text = [item.value for item in app.markdown]
+    assert any("policy.pdf" in item and "Pricing · page 2" in item for item in text)
+    assert "Costs \\$5 or \\$6." in text
+    assert list(app.dataframe[0].value.columns) == ["#", "Source", "Semantic", "Fusion"]
+
+
+# Verify a failed document count never discards an answer that already arrived.
+def test_document_count_failure_keeps_the_answer(monkeypatch, threads):
+    def fail(self):
+        raise OSError("/srv/private/path")
+
+    monkeypatch.setattr(KnowledgeBase, "list_documents", fail)
+    app = _start()
+    app.chat_input[0].set_value("One?").run()
+    assert not app.exception and not app.error
+    assert any("hybrid answer" in item.value for item in app.markdown)
+    _button(app, "Load list").click().run()
+    assert "/srv" not in app.error[0].value
+
+
+# Verify an unreachable API explains how to start it and blocks questions.
+def test_offline_api_shows_start_instructions(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise requests.ConnectionError
+
+    monkeypatch.setenv("RAG_EMBEDDED", "")
+    monkeypatch.setenv("STREAMLIT_API_URL", "http://offline.test")
+    monkeypatch.setattr(requests, "get", refuse)
+    app = _start()
+    assert "uvicorn" in app.code[0].value
+    assert app.chat_input[0].disabled

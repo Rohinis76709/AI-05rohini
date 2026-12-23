@@ -1,48 +1,38 @@
 # ui.py: provides the Streamlit chat dashboard for asking questions and inspecting evidence
 
+import html
 import logging
 import os
+from pathlib import Path
 import re
 
 import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
+# Importing config also loads .env, so local keys are known before the first render.
+from rag_pipeline.config import Settings
 from rag_pipeline.errors import describe_error
 from rag_pipeline.models import AskRequest, new_thread_id
 
+# Pair each search mode with the short explanation shown beneath the selector.
 MODES = {
-    "hybrid": "Hybrid",
-    "dense": "Semantic only",
-    "sparse": "Keyword only",
-    "compare": "Compare hybrid and semantic",
+    "hybrid": ("Hybrid", "Combines meaning and exact keywords. Best for most questions."),
+    "dense": ("Semantic", "Matches meaning, even when the wording differs."),
+    "sparse": ("Keyword", "Matches exact terms, such as error codes and names."),
+    "compare": ("Compare", "Answers with Hybrid and Semantic. Uses about twice the model calls."),
 }
-MODE_HELP = (
-    "**Hybrid** combines meaning and keyword search. **Semantic only** matches meaning. "
-    "**Keyword only** matches exact terms, such as error codes. **Compare** answers twice, "
-    "using about twice the model calls."
-)
 SUGGESTIONS = (
-    "How do we escalate a SEV1 incident?",
-    "What should I do about error SEARCH-429?",
-    "When are production releases scheduled?",
+    ("How do we escalate a SEV1 incident?", ":material/notifications_active:"),
+    ("What should I do about error SEARCH-429?", ":material/bug_report:"),
+    ("When are production releases scheduled?", ":material/rocket_launch:"),
+    ("Which prefixes should feature and bug-fix branches use?", ":material/account_tree:"),
 )
 
 st.set_page_config(
     page_title="Hybrid RAG Studio", page_icon=":material/library_books:", layout="centered"
 )
-# Adjust only spacing that the theme cannot express, including tighter padding on phones.
-st.html(
-    """<style>
-    .stMainBlockContainer { padding-top: 3.5rem; }
-    .stMainBlockContainer h1 { font-size: 2.25rem; }
-    [data-testid="stMetricValue"] { font-size: 1.5rem; }
-    @media (max-width: 640px) {
-        .stMainBlockContainer { padding: 3.5rem 1rem 1rem; }
-        .stMainBlockContainer h1 { font-size: 1.75rem; }
-    }
-    </style>"""
-)
+st.html(Path(__file__).with_name("ui.css"))
 
 api_url = os.getenv("STREAMLIT_API_URL", "http://localhost:8000").rstrip("/")
 # Embedded mode runs the RAG service in this process; streamlit_app.py enables it.
@@ -81,8 +71,6 @@ def _load_service(settings):
 
 # Return the embedded service for the current environment settings.
 def _service():
-    from rag_pipeline.config import Settings
-
     return _load_service(Settings.from_env())
 
 
@@ -173,6 +161,12 @@ def _plain(text: str) -> str:
     return text.replace("$", "\\$")
 
 
+# Render a small section heading with an optional count.
+def _section(title: str, count: int | None = None) -> None:
+    badge = "" if count is None else f"<span>{count}</span>"
+    st.html(f'<p class="section">{html.escape(title)}{badge}</p>')
+
+
 # Summarize confidence with a word as well as a color.
 def _confidence_badge(value: float) -> None:
     if value >= 0.7:
@@ -185,25 +179,17 @@ def _confidence_badge(value: float) -> None:
 
 
 # List the numbered passages that the answer cites.
-def _render_evidence(chunks: list[dict]) -> None:
-    for item in chunks:
+def _render_sources(chunks: list[dict], key: str) -> None:
+    for position, item in enumerate(chunks):
         chunk = item["chunk"]
-        location = [chunk["source"], chunk.get("section_heading")]
+        details = [chunk.get("section_heading")]
         if chunk.get("page_number"):
-            location.append(f'page {chunk["page_number"]}')
-        scores = {
-            "Semantic": item["dense_score"],
-            "Keyword": item["bm25_score"],
-            "Fusion": item["rrf_score"],
-            "Rerank": item["rerank_score"],
-        }
-        with st.container(border=True):
-            title = " · ".join(_plain(part) for part in location if part)
-            st.markdown(f':violet-badge[{item["rank"]}] **{title}**')
+            details.append(f'page {chunk["page_number"]}')
+        location = "".join(f" · {_plain(part)}" for part in details if part)
+        suffix = "first" if position == 0 else str(position)
+        with st.container(key=f"source-{key}-{suffix}"):
+            st.markdown(f':primary-badge[{item["rank"]}] **{_plain(chunk["source"])}**{location}')
             st.markdown(_plain(chunk["text"]))
-            st.caption(
-                " · ".join(f"{name} {score:.3f}" for name, score in scores.items() if score is not None)
-            )
 
 
 # Show whether each claim is supported by the passage it cites.
@@ -211,22 +197,51 @@ def _render_checks(citations: list[dict]) -> None:
     for citation in citations:
         icon = ":green[:material/check_circle:]" if citation["verified"] else ":red[:material/cancel:]"
         status = "Supported" if citation["verified"] else "Not supported"
-        source = f' · {citation["source"]}' if citation["source"] else ""
+        source = f' · {_plain(citation["source"])}' if citation["source"] else ""
         st.markdown(f'{icon} **{status}**{source}  \n{_plain(citation["claim"])}')
         st.caption(_plain(citation["rationale"]))
 
 
-# Render one answer first, then its confidence, evidence, and verification details.
-def _render_answer(result: dict) -> None:
+# Show the signals behind the confidence badge and the raw scores of each passage.
+def _render_scores(breakdown: dict, chunks: list[dict]) -> None:
+    with st.container(horizontal=True):
+        st.metric("Retrieval", f'{breakdown["retrieval_confidence"]:.0%}')
+        st.metric("Citations", f'{breakdown["citation_coverage"]:.0%}')
+        st.metric("Completeness", f'{breakdown["answer_completeness"]:.0%}')
+    names = {
+        "dense_score": "Semantic",
+        "bm25_score": "Keyword",
+        "rrf_score": "Fusion",
+        "rerank_score": "Rerank",
+    }
+    used = [field for field in names if any(item[field] is not None for item in chunks)]
+    if chunks:
+        st.dataframe(
+            [
+                {"#": item["rank"], "Source": item["chunk"]["source"]}
+                | {names[field]: item[field] for field in used}
+                for item in chunks
+            ],
+            column_config={"#": st.column_config.NumberColumn(width=36)}
+            | {names[field]: st.column_config.NumberColumn(format="%.3f") for field in used},
+            hide_index=True,
+            width="stretch",
+        )
+
+
+# Render one answer first, then its confidence and collapsible supporting detail.
+def _render_answer(result: dict, key: str) -> None:
     if result["insufficient_context"]:
         st.warning(_plain(result["answer"]), icon=":material/search_off:")
     else:
-        st.markdown(re.sub(r"\[(\d+)\]", r":violet-badge[\1]", _plain(result["answer"])))
-    _confidence_badge(result["confidence"])
+        st.markdown(re.sub(r"\[(\d+)\]", r":primary-badge[\1]", _plain(result["answer"])))
     chunks, citations = result["retrieved_chunks"], result["citations"]
+    with st.container(horizontal=True, gap="small"):
+        _confidence_badge(result["confidence"])
+        st.badge(MODES[result["retrieval_mode"]][0], color="gray", icon=":material/search:")
     if chunks:
         with st.expander(f"Sources ({len(chunks)})", icon=":material/description:"):
-            _render_evidence(chunks)
+            _render_sources(chunks, key)
     if citations:
         supported = sum(item["verified"] for item in citations)
         with st.expander(
@@ -234,100 +249,159 @@ def _render_answer(result: dict) -> None:
             icon=":material/fact_check:",
         ):
             _render_checks(citations)
-    with st.expander("Confidence details", icon=":material/analytics:"):
-        breakdown = result["confidence_breakdown"]
-        with st.container(horizontal=True):
-            st.metric("Retrieval", f'{breakdown["retrieval_confidence"]:.0%}', border=True)
-            st.metric("Citations", f'{breakdown["citation_coverage"]:.0%}', border=True)
-            st.metric("Completeness", f'{breakdown["answer_completeness"]:.0%}', border=True)
+    with st.expander("Retrieval scores", icon=":material/analytics:"):
+        _render_scores(result["confidence_breakdown"], chunks)
 
 
-# Render one saved exchange; comparisons use tabs so they stay readable on phones.
-def _render_turn(turn: dict) -> None:
-    with st.chat_message("user", avatar=":material/person:"):
-        st.markdown(_plain(turn["question"]))
-    with st.chat_message("assistant", avatar=":material/library_books:"):
+# Offer both answers together, or one at a time for reading in full width.
+def _render_comparison(result: dict, key: str) -> None:
+    together, hybrid, dense = st.tabs(["Side by side", "Hybrid", "Semantic"])
+    with together:
+        for column, name in zip(st.columns(2, gap="large"), ("hybrid", "dense"), strict=True):
+            with column:
+                _section(MODES[name][0])
+                _render_answer(result[name], f"{key}-pair-{name}")
+    with hybrid:
+        _render_answer(result["hybrid"], f"{key}-hybrid")
+    with dense:
+        _render_answer(result["dense"], f"{key}-dense")
+
+
+# Render the question that heads each exchange.
+def _render_question(question: str, key: str) -> None:
+    with st.chat_message("user"), st.container(key=f"question-{key}"):
+        st.markdown(_plain(question))
+
+
+# Render one saved exchange, including failed ones.
+def _render_turn(turn: dict, key: str) -> None:
+    _render_question(turn["question"], key)
+    with st.chat_message("assistant"), st.container(key=f"answer-{key}"):
         if turn.get("error"):
             st.error(_plain(turn["error"]), icon=":material/error:")
         elif turn["mode"] == "compare":
-            hybrid, dense = st.tabs(["Hybrid", "Semantic only"])
-            with hybrid:
-                _render_answer(turn["result"]["hybrid"])
-            with dense:
-                _render_answer(turn["result"]["dense"])
+            _render_comparison(turn["result"], key)
         else:
-            _render_answer(turn["result"])
+            _render_answer(turn["result"], key)
 
 
-# Collect settings, connection status, and the document inventory in the sidebar.
+# Explain how to add the missing key locally or on Streamlit Community Cloud.
+def _render_key_setup() -> None:
+    with st.container(key="setup"):
+        st.markdown("#### Add your OpenAI API key")
+        st.markdown(
+            "The app needs `OPENAI_API_KEY` to search and answer. The key stays on the server "
+            "and is never sent to the browser."
+        )
+        local, variable, cloud = st.tabs(["Local file", "Environment variable", "Streamlit Cloud"])
+        with local:
+            st.markdown("Create `.streamlit/secrets.toml` in the project folder, then reload this page.")
+            st.code('OPENAI_API_KEY = "sk-..."', language="toml")
+            st.caption("Git ignores this file, so the key is not committed.")
+        with variable:
+            st.markdown("Stop the app, set the variable in the same terminal, then start it again.")
+            st.caption("Windows PowerShell")
+            st.code('$env:OPENAI_API_KEY = "sk-..."\nstreamlit run streamlit_app.py', language="powershell")
+            st.caption("macOS or Linux")
+            st.code('export OPENAI_API_KEY="sk-..."\nstreamlit run streamlit_app.py', language="bash")
+        with cloud:
+            st.markdown("Open **Manage app > Settings > Secrets**, paste this line, and save.")
+            st.code('OPENAI_API_KEY = "sk-..."', language="toml")
+            st.caption("Keep it at the top level, not under a [section].")
+
+
+# Explain how to bring the separate API back when the dashboard cannot reach it.
+def _render_api_setup() -> None:
+    with st.container(key="setup"):
+        st.markdown("#### Start the RAG API")
+        st.markdown(f"Nothing is responding at `{api_url}`. Start the API, then reload this page.")
+        st.code("python -m uvicorn rag_pipeline.api:app", language="bash")
+        st.caption("If the API runs elsewhere, set STREAMLIT_API_URL to its address.")
+
+
+# Collect status, settings, and the document inventory in the sidebar.
 api_key = ""
+ready = bool(os.getenv("OPENAI_API_KEY")) if embedded else _api_online(api_url)
 with st.sidebar:
-    st.subheader("Hybrid RAG Studio")
-    ready = bool(os.getenv("OPENAI_API_KEY")) if embedded else _api_online(api_url)
-    if ready:
-        st.badge("Ready" if embedded else "API online", color="green", icon=":material/check_circle:")
-    else:
-        st.badge(
-            "Setup needed" if embedded else "API offline", color="orange", icon=":material/warning:"
-        )
-    st.button(
-        "New conversation",
-        icon=":material/add_comment:",
-        on_click=_reset,
-        disabled=not st.session_state.turns,
-        width="stretch",
-    )
-    mode = st.selectbox("Search mode", list(MODES), format_func=MODES.get, help=MODE_HELP)
-    if not embedded:
-        # Never send the configured key to the browser; visitors can only override it.
-        configured_key = _configured_api_key()
-        api_key = (
-            st.text_input(
-                "API key",
-                type="password",
-                placeholder="Using the configured key" if configured_key else "Optional",
-                help=f"Sent as X-API-Key to {api_url}.",
+    with st.container(key="side-status"):
+        _section("Status")
+        if ready:
+            st.badge(
+                "Ready" if embedded else "API online", color="green", icon=":material/check_circle:"
             )
-            or configured_key
+        else:
+            st.badge(
+                "Setup needed" if embedded else "API offline",
+                color="orange",
+                icon=":material/warning:",
+            )
+        st.button(
+            "New conversation",
+            icon=":material/add_comment:",
+            on_click=_reset,
+            disabled=not st.session_state.turns,
+            width="stretch",
         )
-    st.divider()
-    st.markdown("**Documents**")
-    if st.button(
-        "Show indexed documents",
-        icon=":material/folder_open:",
-        disabled=not ready,
-        width="stretch",
-    ):
-        try:
-            with st.spinner("Loading documents..."):
-                st.session_state.documents = _documents()
-        except RequestFailed as error:
-            st.session_state.documents = None
-            st.error(str(error), icon=":material/error:")
-    if st.session_state.documents == []:
-        st.info("No documents are indexed yet.")
-    for document in st.session_state.documents or []:
-        count = document["chunk_count"]
-        passages = f'{count} {"passage" if count == 1 else "passages"}'
-        st.markdown(f':material/description: {_plain(document["source"])}  \n:small[:gray[{passages}]]')
+    with st.container(key="side-mode"):
+        _section("Search mode")
+        mode = st.radio(
+            "Search mode",
+            list(MODES),
+            format_func=lambda name: MODES[name][0],
+            label_visibility="collapsed",
+        )
+        st.caption(MODES[mode][1])
+    if not embedded:
+        with st.container(key="side-connection"):
+            _section("Connection")
+            # Never send the configured key to the browser; visitors can only override it.
+            configured_key = _configured_api_key()
+            api_key = (
+                st.text_input(
+                    "API key",
+                    type="password",
+                    placeholder="Using the configured key" if configured_key else "Optional",
+                    help=f"Sent as X-API-Key to {api_url}.",
+                )
+                or configured_key
+            )
+    with st.container(key="side-documents"):
+        documents_error = None
+        documents_heading = st.empty()
+        with st.expander("Browse documents", icon=":material/folder_open:"):
+            if st.button(
+                "Load list" if st.session_state.documents is None else "Refresh list",
+                disabled=not ready,
+                width="stretch",
+            ):
+                try:
+                    with st.spinner("Loading documents..."):
+                        st.session_state.documents = _documents()
+                except RequestFailed as error:
+                    documents_error = str(error)
+            if documents_error:
+                st.error(documents_error, icon=":material/error:")
+            elif st.session_state.documents is None:
+                st.caption("Loading the list indexes the bundled samples if needed.")
+            elif not st.session_state.documents:
+                st.caption("No documents are indexed yet.")
+            for document in st.session_state.documents or []:
+                count = document["chunk_count"]
+                passages = f'{count} {"passage" if count == 1 else "passages"}'
+                st.markdown(f'{_plain(document["source"])}  \n:small[:gray[{passages}]]')
+        with documents_heading:
+            loaded = st.session_state.documents
+            _section("Indexed documents", None if loaded is None else len(loaded))
 
-st.title("Ask your documentation")
-st.caption("Answers come from your indexed documents, with sources and citation checks.")
-
-if not ready and embedded:
-    st.warning(
-        "**An OpenAI API key is needed.** Add `OPENAI_API_KEY` to the app's secrets. "
-        "On Streamlit Community Cloud, open **Settings > Secrets**.",
-        icon=":material/key:",
-    )
-elif not ready:
-    st.warning(
-        f"**The RAG API is not responding** at `{api_url}`. Start it, then reload this page.",
-        icon=":material/cloud_off:",
+with st.container(key="topbar"):
+    st.html(
+        '<div class="topbar"><span class="topbar-mark" aria-hidden="true">R</span>'
+        '<span class="topbar-name">Hybrid RAG Studio</span>'
+        f'<span class="topbar-mode">{html.escape(MODES[mode][0])} mode</span></div>'
     )
 
 typed = st.chat_input(
-    "Ask a question about your documents" if ready else "Unavailable until setup is complete",
+    "Ask a question about your documents" if ready else "Finish setup to ask a question",
     max_chars=4000,
     disabled=not ready,
 )
@@ -335,33 +409,42 @@ question = (typed or st.session_state.pending or "").strip()
 st.session_state.pending = None
 
 if not st.session_state.turns and not question:
-    with st.container(border=True):
-        st.markdown("**Try a question**")
-        for index, suggestion in enumerate(SUGGESTIONS):
-            st.button(
-                suggestion,
-                key=f"suggestion-{index}",
-                on_click=_queue,
-                args=(suggestion,),
-                disabled=not ready,
-                width="stretch",
-            )
+    st.html(
+        '<div class="hero"><h1>Ask your documentation</h1><p>Every answer is drawn from your '
+        "indexed documents, with its sources and a check on each citation.</p></div>"
+    )
+if not ready:
+    if embedded:
+        _render_key_setup()
+    else:
+        _render_api_setup()
+elif not st.session_state.turns and not question:
+    _section("Try a question")
+    with st.container(key="prompts"):
+        for start in range(0, len(SUGGESTIONS), 2):
+            for column, (suggestion, icon) in zip(
+                st.columns(2), SUGGESTIONS[start : start + 2], strict=True
+            ):
+                column.button(
+                    suggestion, icon=icon, on_click=_queue, args=(suggestion,), width="stretch"
+                )
 
-for saved_turn in st.session_state.turns:
-    _render_turn(saved_turn)
+for index, saved_turn in enumerate(st.session_state.turns):
+    _render_turn(saved_turn, str(index))
 
 if question:
     turn = {"question": question, "mode": mode}
-    progress = st.empty()
-    with progress.container():
-        with st.chat_message("user", avatar=":material/person:"):
-            st.markdown(_plain(question))
-        with st.chat_message("assistant", avatar=":material/library_books:"):
-            with st.spinner("Searching documents and checking citations..."):
-                try:
-                    turn["result"] = _ask(question, mode)
-                except RequestFailed as error:
+    _render_question(question, "pending")
+    with st.chat_message("assistant"), st.container(key="answer-pending"):
+        with st.spinner("Searching documents and checking citations..."):
+            try:
+                turn["result"] = _ask(question, mode)
+                if st.session_state.documents is None:
+                    st.session_state.documents = _documents()
+            except RequestFailed as error:
+                # A failed document count must not replace an answer that already arrived.
+                if "result" not in turn:
                     turn["error"] = str(error)
     st.session_state.turns.append(turn)
-    # Rerun so the finished turn and the sidebar buttons render from saved state.
+    # Rerun so the finished turn and the sidebar render from saved state.
     st.rerun()
