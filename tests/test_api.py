@@ -10,7 +10,7 @@ import pytest
 
 from rag_pipeline.api import create_app
 from rag_pipeline.config import Settings
-from rag_pipeline.errors import ConfigurationError
+from rag_pipeline.errors import ConfigurationError, describe_error
 from rag_pipeline.models import AnswerResponse, CompareResponse, ConfidenceBreakdown
 from rag_pipeline.storage import KnowledgeBase
 
@@ -85,6 +85,19 @@ def test_failures_use_the_shared_error_contract(tmp_path, error, status):
         assert response.status_code == status
         assert isinstance(response.json()["detail"], str)
         assert "secret" not in response.text
+
+
+# Verify connection, timeout, and credential failures each give the relevant advice.
+def test_openai_failures_give_relevant_advice():
+    response = httpx.Response(401, request=OPENAI_REQUEST)
+    connection = describe_error(openai.APIConnectionError(request=OPENAI_REQUEST))[1]
+    timeout = describe_error(openai.APITimeoutError(OPENAI_REQUEST))[1]
+    credentials = describe_error(
+        openai.AuthenticationError("secret", response=response, body=None)
+    )[1]
+    assert "Could not reach OpenAI" in connection and "OPENAI_API_KEY" not in connection
+    assert "timed out" in timeout
+    assert "OPENAI_API_KEY" in credentials and "secret" not in credentials
 
 
 # Verify a non-ASCII key is rejected normally instead of crashing the comparison.
