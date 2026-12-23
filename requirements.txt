@@ -1,0 +1,17 @@
+# Runtime dependencies for Streamlit Community Cloud (entrypoint: streamlit_app.py).
+# Local development and Docker install from pyproject.toml instead.
+# sentence-transformers is left out on purpose: on Linux it pulls in multi-gigabyte CUDA
+# builds of torch, so streamlit_app.py turns the optional reranker off by default.
+beautifulsoup4==4.15.0
+faiss-cpu==1.16.1
+langchain-openai==1.8.11
+langchain-text-splitters==1.2.0
+langgraph==1.3.6
+numpy==2.5.5
+openai==3.76.1
+pydantic==2.14.4
+pypdf==7.4.2
+python-dotenv==1.2.4
+rank-bm25==0.2.2
+requests==2.34.2
+streamlit==1.69.0

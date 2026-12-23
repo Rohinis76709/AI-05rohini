@@ -4,8 +4,27 @@ import argparse
 import json
 from pathlib import Path
 
+from rag_pipeline.chunking import ChunkStrategy
 from rag_pipeline.config import Settings
+from rag_pipeline.models import IngestionResult
 from rag_pipeline.service import RAGService
+
+
+# Ingest the bundled sample documents, optionally skipping the ones already indexed.
+def index_samples(
+    service: RAGService, strategy: ChunkStrategy = "recursive", skip_indexed: bool = False
+) -> list[IngestionResult]:
+    indexed = (
+        {item.source for item in service.knowledge_base.list_documents()}
+        if skip_indexed
+        else set()
+    )
+    sample_dir = Path(__file__).resolve().parents[2] / "data" / "sample_docs"
+    return [
+        service.knowledge_base.ingest(path.name, path.read_bytes(), strategy)
+        for path in sorted(sample_dir.glob("*"))
+        if path.is_file() and path.name not in indexed
+    ]
 
 
 # Seed or refresh the sample corpus with the selected chunking strategy.
@@ -15,14 +34,7 @@ def main() -> None:
         "--strategy", choices=["fixed", "recursive", "semantic"], default="recursive"
     )
     arguments = parser.parse_args()
-    project_root = Path(__file__).resolve().parents[2]
-    service = RAGService(Settings.from_env())
-    results = []
-    for path in sorted((project_root / "data" / "sample_docs").glob("*")):
-        if path.is_file():
-            results.append(
-                service.knowledge_base.ingest(path.name, path.read_bytes(), arguments.strategy)
-            )
+    results = index_samples(RAGService(Settings.from_env()), arguments.strategy)
     print(json.dumps([item.model_dump(mode="json") for item in results], indent=2))
 
 

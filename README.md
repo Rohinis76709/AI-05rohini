@@ -120,6 +120,19 @@ Open the dashboard at <http://localhost:8501>. The API health check is <http://l
 - The default reranker downloads its cross-encoder model the first time it is used; that first query may need network access. Set `RERANKER_ENABLED=false` in `.env` to disable it for a lightweight local run, then restart the API.
 - To rebuild embeddings from the documents already indexed, run `python -m rag_pipeline.reindex`. This also requires the API key for OpenAI embeddings.
 
+## Deploy to Streamlit Community Cloud
+
+Create the app from this repository with branch `main` and main file path `streamlit_app.py`. Under **Advanced settings**, choose Python 3.12 or newer and add this secret:
+
+```toml
+OPENAI_API_KEY = "your-openai-api-key"
+```
+
+- The app runs the RAG service inside the Streamlit process, so no separate API is needed. The first question indexes `data/sample_docs`. Storage on Community Cloud is temporary, so the index is rebuilt after a reboot.
+- `requirements.txt` leaves out `sentence-transformers` because its Linux builds of torch are several gigabytes, so the cross-encoder reranker is off there. Dense, BM25, and fusion ranking are unchanged.
+- To use a separately hosted API instead, set `STREAMLIT_API_URL` and `api_key` in the secrets.
+- Every question uses your OpenAI account. Restrict the app's viewers or set an OpenAI spending limit before sharing it.
+
 ## Test and compare retrieval
 
 ### Run offline tests
