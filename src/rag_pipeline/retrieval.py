@@ -10,14 +10,28 @@ from rank_bm25 import BM25Okapi
 
 from rag_pipeline.config import Settings
 from rag_pipeline.embeddings import EmbeddingProvider
-from rag_pipeline.errors import ConfigurationError
+from rag_pipeline.errors import INDEX_MODEL_MISMATCH, ConfigurationError
 from rag_pipeline.models import RetrievedChunk
 from rag_pipeline.storage import IndexSnapshot, KnowledgeBase
 
 
-# Tokenize technical identifiers while keeping punctuation-bearing names searchable.
+# Map Gemini cosine similarity to confidence. In the golden set, unrelated questions score about
+# 0.52-0.67 and answerable ones 0.70 or more. Recalibrate these if the embedding model changes.
+DENSE_FLOOR = 0.60
+DENSE_RANGE = 0.20
+
+# Ignore words that say nothing about the topic when matching a question to keywords.
+STOPWORDS = frozenset(
+    "a an and are as at be been by can could did do does for from had has have how i if in into is "
+    "it its may me must my need of on or our should that the their them there these they this to "
+    "was we were what when where which who whom why will with would you your".split()
+)
+
+
+# Tokenize technical identifiers, dropping sentence punctuation from the ends of words.
 def tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9_./:-]+", text.casefold())
+    words = (word.strip(".:-") for word in re.findall(r"[a-z0-9_./:-]+", text.casefold()))
+    return [word for word in words if word]
 
 
 # Calculate reciprocal-rank fusion scores without conflating raw dense and BM25 scales.
@@ -112,7 +126,7 @@ class HybridRetriever:
             return [], 0.0
         query_vector = self.embeddings.embed_query(query).astype(np.float32).reshape(1, -1)
         if snapshot.vectors.shape[1] != query_vector.shape[1]:
-            raise RuntimeError("Query and index embedding dimensions do not match.")
+            raise ConfigurationError(INDEX_MODEL_MISMATCH)
         faiss.normalize_L2(query_vector)
         dense_count = min(self.settings.dense_top_k, len(snapshot.chunks))
         dense_scores, dense_positions = snapshot.dense_index.search(query_vector, dense_count)
@@ -122,6 +136,7 @@ class HybridRetriever:
             if position >= 0
         ]
         query_tokens = set(tokenize(query))
+        query_tokens = query_tokens - STOPWORDS or query_tokens
         sparse_model = self._bm25_for(snapshot) if mode != "dense" else None
         sparse_values = (
             sparse_model.get_scores(list(query_tokens))
@@ -171,7 +186,7 @@ class HybridRetriever:
             for rank, item in enumerate(candidates[: self.settings.final_top_k], start=1)
         ]
         best_dense = max((score for _, score in dense_ranked), default=-1.0)
-        dense_confidence = max(0.0, min(1.0, (best_dense - 0.35) / 0.45))
+        dense_confidence = max(0.0, min(1.0, (best_dense - DENSE_FLOOR) / DENSE_RANGE))
         best_sparse = max((score for _, score in sparse_ranked), default=0.0)
         lexical_coverage = max(
             (

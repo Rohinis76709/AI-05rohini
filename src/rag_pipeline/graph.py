@@ -40,7 +40,7 @@ def build_graph(
 ):
     # Retrieve only the chunks relevant to the current question.
     def retrieve(state: AnswerState) -> dict:
-        retrieval_query = "\n".join([*state.history[-6:], f"Current question: {state.question}"])
+        retrieval_query = "\n".join([*state.history[-6:], state.question])
         chunks, confidence = retriever.search(retrieval_query, state.retrieval_mode)
         return {
             "retrieved_chunks": chunks,

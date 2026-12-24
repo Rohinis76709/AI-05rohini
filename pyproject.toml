@@ -52,4 +52,5 @@ rag_pipeline = ["ui.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-q"

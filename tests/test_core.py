@@ -4,11 +4,18 @@ from dataclasses import replace
 import hashlib
 
 import numpy as np
+import pytest
 
 from rag_pipeline.chunking import chunk_sections
 from rag_pipeline.config import Settings
 from rag_pipeline.documents import DocumentSection, load_document
-from rag_pipeline.generation import AnswerGenerator, CitationVerdict
+from rag_pipeline.errors import ConfigurationError
+from rag_pipeline.generation import (
+    AnswerGenerator,
+    CitationVerdict,
+    CitationVerdicts,
+    normalize_citations,
+)
 from rag_pipeline.graph import build_graph
 from rag_pipeline.models import AnswerState, Chunk, CitationCheck, RetrievedChunk
 from rag_pipeline.retrieval import HybridRetriever, reciprocal_rank_fusion
@@ -33,9 +40,17 @@ class FakeEmbeddings:
 
 # Return a positive structured citation decision for isolated citation tests.
 class SupportingJudge:
+    # Record each call so that tests can confirm all claims share one request.
+    def __init__(self, *pairs):
+        self.pairs, self.prompts = pairs, []
+
     # Return the expected judge result without making an external model call.
     def invoke(self, prompt):
-        return CitationVerdict(supported=True, rationale="The supplied text directly supports the claim.")
+        self.prompts.append(prompt)
+        return CitationVerdicts(verdicts=[
+            CitationVerdict(pair=pair, supported=True, rationale="Directly supported.")
+            for pair in self.pairs
+        ])
 
 
 # Return deterministic graph dependencies without OpenAI or reranker calls.
@@ -132,7 +147,7 @@ def test_fixed_and_semantic_chunkers_produce_chunks():
 # Verify every claim citation is checked and invalid reference numbers fail closed.
 def test_citation_verification_rejects_missing_and_invalid_references():
     generator = AnswerGenerator.__new__(AnswerGenerator)
-    generator.citation_judge = SupportingJudge()
+    generator.citation_judge = SupportingJudge(1)
     chunk = Chunk(
         chunk_id="one",
         text="The service retains logs for 30 days.",
@@ -151,6 +166,72 @@ def test_citation_verification_rejects_missing_and_invalid_references():
     assert [item.verified for item in checks] == [True, False, False]
     assert checks[-1].citation_number == 3
     assert generator.citation_coverage(checks) == 1 / 3
+    # Several citations share one call, and a pair without a verdict stays unverified.
+    generator.citation_judge = SupportingJudge(2)
+    checks = generator.verify_citations("One [1]. Two [1]. Three [1].", retrieved)
+    assert [item.verified for item in checks] == [False, True, False]
+    assert len(generator.citation_judge.prompts) == 1
+    # An answer without usable citations needs no judge call.
+    generator.citation_judge = SupportingJudge()
+    assert not generator.verify_citations("No citation.", retrieved)[0].verified
+    assert not generator.citation_judge.prompts
+
+
+# Verify citation variants become the one form that the checks and the dashboard understand.
+@pytest.mark.parametrize("answer, expected", [
+    ("Logs last 30 days [1].", "Logs last 30 days [1]."),
+    ("Logs last 30 days [1, 2].", "Logs last 30 days [1][2]."),
+    ("Logs last 30 days. [1] Backups last 7. [2][3]", "Logs last 30 days [1]. Backups last 7 [2][3]."),
+    ("Steps:\n1. Page on-call.[1]\n2. Notify.", "Steps:\n1. Page on-call [1].\n2. Notify."),
+])
+def test_citation_variants_are_normalized(answer, expected):
+    assert normalize_citations(answer) == expected
+
+
+# Return fixed-direction vectors so that a test controls the query's cosine similarity.
+class SimilarityEmbeddings:
+    def __init__(self, similarity=1.0, size=2):
+        self.similarity, self.size = similarity, size
+
+    def embed_documents(self, texts):
+        return np.eye(1, self.size, dtype=np.float32).repeat(len(texts), axis=0)
+
+    def embed_query(self, text):
+        vector = np.zeros(self.size, dtype=np.float32)
+        vector[:2] = self.similarity, (1 - self.similarity**2) ** 0.5
+        return vector
+
+
+# Index one short document and return a retriever over it.
+def _retriever(tmp_path, embeddings):
+    settings = replace(Settings.from_env(), data_dir=tmp_path, reranker_enabled=False)
+    knowledge_base = KnowledgeBase(settings, embeddings)
+    knowledge_base.ingest("a.txt", b"For SEARCH-429, apply exponential backoff.", "fixed")
+    return HybridRetriever(knowledge_base, embeddings, settings)
+
+
+# Verify Gemini's score for unrelated text is refused while a relevant score is accepted.
+@pytest.mark.parametrize("similarity, accepted", [(0.54, False), (0.66, False), (0.70, True)])
+def test_dense_confidence_matches_gemini_similarity(tmp_path, similarity, accepted):
+    _, confidence = _retriever(tmp_path, SimilarityEmbeddings(similarity)).search("Hi", "dense")
+    assert (confidence >= 0.4) is accepted
+
+
+# Verify filler words and sentence punctuation do not hide an exact keyword match.
+def test_keyword_confidence_ignores_filler_words(tmp_path):
+    retriever = _retriever(tmp_path, SimilarityEmbeddings())
+    assert retriever.search("What should I do about SEARCH-429.", "sparse")[1] >= 0.4
+    assert retriever.search("What is the capital of France?", "sparse")[1] < 0.4
+
+
+# Verify an index from another embedding model gives recovery advice when searched or extended.
+def test_index_from_another_model_is_explained(tmp_path):
+    retriever = _retriever(tmp_path, SimilarityEmbeddings(size=2))
+    retriever.embeddings = retriever.knowledge_base.embeddings = SimilarityEmbeddings(size=3)
+    with pytest.raises(ConfigurationError, match="different embedding model"):
+        retriever.search("SEARCH-429")
+    with pytest.raises(ConfigurationError, match="different embedding model"):
+        retriever.knowledge_base.ingest("b.txt", b"Another document.", "fixed")
 
 
 # Verify ingestion skips duplicates, persists the snapshot, and keeps FAISS and chunks aligned.

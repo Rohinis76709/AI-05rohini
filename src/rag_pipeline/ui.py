@@ -293,6 +293,9 @@ def _render_key_setup() -> None:
             "The app needs `OPENAI_API_KEY` to search and answer. The key stays on the server "
             "and is never sent to the browser."
         )
+        # streamlit_app.py supplies this when secrets exist but the key cannot be read.
+        if problem := globals().get("secrets_problem"):
+            st.error(problem, icon=":material/error:")
         local, variable, cloud = st.tabs(["Local file", "Environment variable", "Streamlit Cloud"])
         with local:
             st.markdown("Create `.streamlit/secrets.toml` in the project folder, then reload this page.")

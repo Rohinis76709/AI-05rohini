@@ -16,7 +16,7 @@
 
 Set these in the app's **Settings > Secrets**, never in Git.
 
-- **Required:** `OPENAI_API_KEY`
+- **Required:** `OPENAI_API_KEY`, set to a Gemini key inside double quotes
 - **Optional:** `STREAMLIT_API_URL` and `api_key`, only when using a separately hosted FastAPI server
 
 ## How it runs
@@ -27,11 +27,11 @@ Set these in the app's **Settings > Secrets**, never in Git.
 
 ## Testing
 
-All 43 automated tests pass on Python 3.12 and 3.14.
+All 57 automated tests pass on Python 3.14. They run offline and do not call Gemini.
 
 ## Known limits
 
-- **Cost:** every question uses the owner's Gemini API quota.
+- **Quota:** each answer makes one embedding call and three chat calls, and Compare makes twice that. The free tier limits calls per minute, so heavy use can show a rate-limit message.
 - **Temporary storage:** the index is rebuilt after a restart, so the first question is slower.
 - **Adding documents:** there is no upload button. Add files to `data/sample_docs`, push, and reboot the app.
 - **Reranker:** this optional step is off on Community Cloud because it needs very large packages.

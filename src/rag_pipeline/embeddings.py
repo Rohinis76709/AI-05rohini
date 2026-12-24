@@ -9,6 +9,8 @@ from rag_pipeline.errors import ConfigurationError
 
 # Send OpenAI-client requests to Google's OpenAI-compatible Gemini endpoint.
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+# Wait out short free-tier rate limits, backing off for about 15 seconds in total.
+MAX_RETRIES = 5
 
 
 # Define the small interface used by semantic chunking, indexing, and query retrieval.
@@ -23,7 +25,7 @@ class EmbeddingProvider:
 
 
 # Create the interview-rule one-line Gemini chat helper for shared application use.
-def llm() -> ChatOpenAI: return ChatOpenAI(model=Settings.from_env().chat_model, temperature=0, timeout=60, base_url=GEMINI_BASE_URL)
+def llm() -> ChatOpenAI: return ChatOpenAI(model=Settings.from_env().chat_model, temperature=0, timeout=60, base_url=GEMINI_BASE_URL, max_retries=MAX_RETRIES)
 
 
 # Wrap Gemini's OpenAI-compatible embeddings endpoint behind the local interface.
@@ -39,6 +41,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             api_key=settings.openai_api_key,
             timeout=60,
             base_url=GEMINI_BASE_URL,
+            max_retries=MAX_RETRIES,
             # Gemini expects text, not the OpenAI token IDs LangChain sends by default.
             check_embedding_ctx_length=False,
             # gemini-embedding-2 can merge a multi-text request into one vector, so send one each.

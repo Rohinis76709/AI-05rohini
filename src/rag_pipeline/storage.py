@@ -19,7 +19,11 @@ from rag_pipeline.chunking import ChunkStrategy, chunk_sections
 from rag_pipeline.config import Settings
 from rag_pipeline.documents import load_document
 from rag_pipeline.embeddings import EmbeddingProvider
-from rag_pipeline.errors import InvalidDocumentError
+from rag_pipeline.errors import (
+    INDEX_MODEL_MISMATCH,
+    ConfigurationError,
+    InvalidDocumentError,
+)
 from rag_pipeline.models import Chunk, DocumentInfo, IngestionResult
 
 
@@ -178,7 +182,7 @@ class KnowledgeBase:
             if new_vectors.ndim != 2 or new_vectors.shape[0] != len(drafts):
                 raise ValueError("Embedding provider returned an invalid document-vector matrix.")
             if len(retained_vectors) and retained_vectors.shape[1] != new_vectors.shape[1]:
-                raise ValueError("Embedding dimensions changed; re-index the complete corpus.")
+                raise ConfigurationError(INDEX_MODEL_MISMATCH)
             normalized_new = np.ascontiguousarray(new_vectors, dtype=np.float32)
             faiss.normalize_L2(normalized_new)
             existing_index = None

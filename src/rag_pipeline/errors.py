@@ -3,6 +3,13 @@
 from openai import APIConnectionError, APITimeoutError, OpenAIError, RateLimitError
 
 
+# Explain how to recover when saved vectors do not match the configured embedding model.
+INDEX_MODEL_MISMATCH = (
+    "The saved index was built with a different embedding model. Delete the DATA_DIR folder "
+    "(on Streamlit Cloud, reboot the app), then index the documents again."
+)
+
+
 # Report an unusable setting; the message is written to be shown to the operator.
 class ConfigurationError(ValueError):
     pass

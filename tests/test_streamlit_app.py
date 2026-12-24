@@ -1,9 +1,13 @@
 # test_streamlit_app.py: verifies the dashboard in embedded and API modes without external calls
 
+import os
 from pathlib import Path
 
 import pytest
 import requests
+import streamlit as st
+from streamlit import config as streamlit_config
+from streamlit.runtime.secrets import Secrets
 from streamlit.testing.v1 import AppTest
 
 from rag_pipeline.models import (
@@ -27,6 +31,13 @@ def cloud_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("RAG_EMBEDDED", "true")
     monkeypatch.setenv("RERANKER_ENABLED", "false")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    # Point Streamlit at a temporary secrets file so that the developer's real one is never read.
+    path = tmp_path / "secrets.toml"
+    original = streamlit_config.get_option("secrets.files")
+    streamlit_config.set_option("secrets.files", [str(path)])
+    monkeypatch.setattr(st, "secrets", Secrets())
+    yield path
+    streamlit_config.set_option("secrets.files", original)
 
 
 # Replace retrieval and model calls while recording the conversation thread of each request.
@@ -73,6 +84,28 @@ def test_missing_key_shows_setup_guidance():
     assert all("OPENAI_API_KEY" in item.value for item in app.code)
     assert app.chat_input[0].disabled
     assert "How do we escalate a SEV1 incident?" not in [item.label for item in app.button]
+
+
+# Verify the key is found at the top level of the secrets or below a section header.
+@pytest.mark.parametrize("header", ["", "[general]\n"])
+def test_key_is_read_from_streamlit_secrets(cloud_environment, header):
+    cloud_environment.write_text(f'{header}OPENAI_API_KEY = " test-key "', encoding="utf-8")
+    app = _start()
+    assert not app.chat_input[0].disabled and not app.error
+    assert os.environ["OPENAI_API_KEY"] == "test-key"
+
+
+# Verify unusable secrets are explained without showing their contents.
+@pytest.mark.parametrize("content, expected", [
+    ("OPENAI_API_KEY = private-value", "not valid TOML (line 1)"),
+    ('OPENAI_API_KEY = ""', "missing or empty"),
+    ('GEMINI_KEY = "private-value"', "missing or empty"),
+])
+def test_unusable_secrets_are_explained(cloud_environment, content, expected):
+    cloud_environment.write_text(content, encoding="utf-8")
+    app = _start()
+    assert app.chat_input[0].disabled
+    assert expected in app.error[0].value and "private-value" not in app.error[0].value
 
 
 # Verify answers accumulate in one thread that separate visitors never share.
