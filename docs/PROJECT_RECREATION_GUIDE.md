@@ -45,7 +45,7 @@ Record source, source digest, chunk index, section, page, strategy, and characte
 
 ## 4. Persist source files and synchronized indexes
 
-Keep raw uploaded bytes in a content-addressed archive so they can be reprocessed. Embed chunks with `text-embedding-3-small`; normalize vectors and use a FAISS inner-product index as cosine retrieval.
+Keep raw uploaded bytes in a content-addressed archive so they can be reprocessed. Embed chunks with `gemini-embedding-2`; normalize vectors and use a FAISS inner-product index as cosine retrieval.
 
 Before committing an incoming chunk, compare its vector against the retained corpus and the other accepted chunks. Skip it when cosine similarity exceeds the configured deduplication threshold. Save chunk metadata, vectors, FAISS index, and document inventory in a fresh generation directory; only point `CURRENT` at that generation after every file is written successfully. Rebuild BM25 from those exact chunk records at process startup.
 

@@ -288,7 +288,7 @@ def _render_turn(turn: dict, key: str) -> None:
 # Explain how to add the missing key locally or on Streamlit Community Cloud.
 def _render_key_setup() -> None:
     with st.container(key="setup"):
-        st.markdown("#### Add your OpenAI API key")
+        st.markdown("#### Add your Gemini API key")
         st.markdown(
             "The app needs `OPENAI_API_KEY` to search and answer. The key stays on the server "
             "and is never sent to the browser."
@@ -296,17 +296,17 @@ def _render_key_setup() -> None:
         local, variable, cloud = st.tabs(["Local file", "Environment variable", "Streamlit Cloud"])
         with local:
             st.markdown("Create `.streamlit/secrets.toml` in the project folder, then reload this page.")
-            st.code('OPENAI_API_KEY = "sk-..."', language="toml")
+            st.code('OPENAI_API_KEY = "your-gemini-api-key"', language="toml")
             st.caption("Git ignores this file, so the key is not committed.")
         with variable:
             st.markdown("Stop the app, set the variable in the same terminal, then start it again.")
             st.caption("Windows PowerShell")
-            st.code('$env:OPENAI_API_KEY = "sk-..."\nstreamlit run streamlit_app.py', language="powershell")
+            st.code('$env:OPENAI_API_KEY = "your-gemini-api-key"\nstreamlit run streamlit_app.py', language="powershell")
             st.caption("macOS or Linux")
-            st.code('export OPENAI_API_KEY="sk-..."\nstreamlit run streamlit_app.py', language="bash")
+            st.code('export OPENAI_API_KEY="your-gemini-api-key"\nstreamlit run streamlit_app.py', language="bash")
         with cloud:
             st.markdown("Open **Manage app > Settings > Secrets**, paste this line, and save.")
-            st.code('OPENAI_API_KEY = "sk-..."', language="toml")
+            st.code('OPENAI_API_KEY = "your-gemini-api-key"', language="toml")
             st.caption("Keep it at the top level, not under a [section].")
 
 

@@ -75,8 +75,8 @@ class Settings:
         settings = cls(
             app_env=os.getenv("APP_ENV", "development").strip().lower(),
             openai_api_key=os.getenv("OPENAI_API_KEY") or None,
-            chat_model=os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini"),
-            embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
+            chat_model=os.getenv("OPENAI_CHAT_MODEL", "gemini-3.5-flash-lite"),
+            embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "gemini-embedding-2"),
             api_key=os.getenv("API_KEY") or None,
             data_dir=Path(os.getenv("DATA_DIR", "data/runtime")).expanduser(),
             chunk_size=_read_number("CHUNK_SIZE", 900, int),

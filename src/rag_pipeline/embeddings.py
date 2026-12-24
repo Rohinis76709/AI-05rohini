@@ -1,4 +1,4 @@
-# embeddings.py: provides OpenAI embeddings and deterministic normalization helpers
+# embeddings.py: provides Gemini embeddings and deterministic normalization helpers
 
 from collections.abc import Sequence
 import numpy as np
@@ -6,6 +6,9 @@ from langchain_openai import ChatOpenAI
 
 from rag_pipeline.config import Settings
 from rag_pipeline.errors import ConfigurationError
+
+# Send OpenAI-client requests to Google's OpenAI-compatible Gemini endpoint.
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 # Define the small interface used by semantic chunking, indexing, and query retrieval.
@@ -19,11 +22,11 @@ class EmbeddingProvider:
         raise NotImplementedError
 
 
-# Create the interview-rule one-line OpenAI chat helper for shared application use.
-def llm() -> ChatOpenAI: return ChatOpenAI(model=Settings.from_env().chat_model, temperature=0, timeout=60)
+# Create the interview-rule one-line Gemini chat helper for shared application use.
+def llm() -> ChatOpenAI: return ChatOpenAI(model=Settings.from_env().chat_model, temperature=0, timeout=60, base_url=GEMINI_BASE_URL)
 
 
-# Wrap OpenAI's text-embedding-3-small-compatible endpoint behind the local interface.
+# Wrap Gemini's OpenAI-compatible embeddings endpoint behind the local interface.
 class OpenAIEmbeddingProvider(EmbeddingProvider):
     # Initialize the OpenAI embeddings client without embedding or downloading anything.
     def __init__(self, settings: Settings):
@@ -35,6 +38,11 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             model=settings.embedding_model,
             api_key=settings.openai_api_key,
             timeout=60,
+            base_url=GEMINI_BASE_URL,
+            # Gemini expects text, not the OpenAI token IDs LangChain sends by default.
+            check_embedding_ctx_length=False,
+            # gemini-embedding-2 can merge a multi-text request into one vector, so send one each.
+            chunk_size=1,
         )
 
     # Embed documents in bounded batches to avoid oversized API requests.

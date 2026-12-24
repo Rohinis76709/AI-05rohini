@@ -20,15 +20,15 @@ def describe_error(error: Exception) -> tuple[int, str]:
     if isinstance(error, ConfigurationError):
         return 503, str(error)
     if isinstance(error, RateLimitError):
-        return 503, "The OpenAI rate limit or quota was reached. Try again later or check billing."
+        return 503, "The Gemini rate limit or quota was reached. Try again later or check your quota."
     if isinstance(error, APITimeoutError):
-        return 504, "The OpenAI request timed out. Try again."
+        return 504, "The Gemini request timed out. Try again."
     # Timeouts subclass connection errors, so they must be matched first.
     if isinstance(error, APIConnectionError):
-        return 502, "Could not reach OpenAI. Check the network connection and try again."
+        return 502, "Could not reach Gemini. Check the network connection and try again."
     if isinstance(error, OpenAIError):
         return 502, (
-            f"The OpenAI request failed ({type(error).__name__}). "
+            f"The Gemini request failed ({type(error).__name__}). "
             "Check OPENAI_API_KEY and the configured models."
         )
     return 500, "The request could not be completed. See the server logs for details."

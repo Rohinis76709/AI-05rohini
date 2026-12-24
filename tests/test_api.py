@@ -95,7 +95,7 @@ def test_openai_failures_give_relevant_advice():
     credentials = describe_error(
         openai.AuthenticationError("secret", response=response, body=None)
     )[1]
-    assert "Could not reach OpenAI" in connection and "OPENAI_API_KEY" not in connection
+    assert "Could not reach Gemini" in connection and "OPENAI_API_KEY" not in connection
     assert "timed out" in timeout
     assert "OPENAI_API_KEY" in credentials and "secret" not in credentials
 

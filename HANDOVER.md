@@ -22,7 +22,7 @@ Set these in the app's **Settings > Secrets**, never in Git.
 ## How it runs
 
 - The search and answering service runs inside the Streamlit app, so no separate API server is needed.
-- The default models are `gpt-4o-mini` for answers and `text-embedding-3-small` for search.
+- The default models are `gemini-3.5-flash-lite` for answers and `gemini-embedding-2` for search.
 - Pushing to `main` updates the live app automatically.
 
 ## Testing
@@ -31,7 +31,7 @@ All 43 automated tests pass on Python 3.12 and 3.14.
 
 ## Known limits
 
-- **Cost:** every question uses the owner's OpenAI credit, so keep a spending limit set.
+- **Cost:** every question uses the owner's Gemini API quota.
 - **Temporary storage:** the index is rebuilt after a restart, so the first question is slower.
 - **Adding documents:** there is no upload button. Add files to `data/sample_docs`, push, and reboot the app.
 - **Reranker:** this optional step is off on Community Cloud because it needs very large packages.
