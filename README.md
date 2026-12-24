@@ -4,7 +4,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python)](https://www.python.org/)
 [![CI](https://github.com/patilakshay111/hybrid-rag-studio/actions/workflows/tests.yml/badge.svg)](https://github.com/patilakshay111/hybrid-rag-studio/actions/workflows/tests.yml)
 
-A production-minded, open-source Python 3.11+ RAG application for Markdown, text, HTML, and PDF documents. It combines local FAISS dense retrieval with BM25 keyword search, weighted Reciprocal Rank Fusion, an optional cross-encoder reranker (enabled by default), grounded OpenAI answers, per-claim citation checks, and confidence scoring.
+A production-minded, open-source Python 3.11+ RAG application for Markdown, text, HTML, and PDF documents. It combines local FAISS dense retrieval with BM25 keyword search, weighted Reciprocal Rank Fusion, an optional cross-encoder reranker (enabled by default), grounded Gemini answers, per-claim citation checks, and confidence scoring.
 
 The workflow is implemented as a LangGraph `StateGraph` with Pydantic state and an in-memory `MemorySaver` checkpoint per `thread_id`, retaining the latest 20 conversation turns. The FastAPI service exposes ingestion and question endpoints; the Streamlit dashboard supports side-by-side hybrid and dense-only answers.
 
@@ -12,7 +12,7 @@ Contributions and issue reports are welcome. See [CONTRIBUTING.md](./CONTRIBUTIN
 
 ## Production data flow
 
-These diagrams follow the implemented ingestion and question-answering paths. The index is local FAISS; document embeddings and answer/judge calls use the configured OpenAI models. BM25 is rebuilt from the exact active chunk snapshot on the first sparse or hybrid search for that generation, then cached in process.
+These diagrams follow the implemented ingestion and question-answering paths. The index is local FAISS; document embeddings and answer/judge calls use the configured Gemini models. BM25 is rebuilt from the exact active chunk snapshot on the first sparse or hybrid search for that generation, then cached in process.
 
 ### Ingestion and index publication
 
@@ -25,7 +25,7 @@ flowchart LR
     api --> ingest["Parse and chunk<br/>selected strategy"]
     seed --> ingest
     reindex --> ingest
-    ingest --> embed["Embed chunks<br/>configured OpenAI model"]
+    ingest --> embed["Embed chunks<br/>configured Gemini model"]
     embed --> dedupe["Deduplicate and replace<br/>this source's chunks"]
     dedupe --> stage["Write complete staged<br/>index generation"]
     stage --> publish["Atomically publish<br/>index/CURRENT"]
@@ -54,7 +54,7 @@ flowchart LR
     retrieve --> rerank["Optional cross-encoder reranking"]
     rerank --> gate{"Retrieval confidence<br/>below threshold?"}
     gate -->|Yes| abstain["Return insufficient-context answer"]
-    gate -->|No| answer["Generate grounded answer<br/>OpenAI"]
+    gate -->|No| answer["Generate grounded answer<br/>Gemini"]
     answer --> citations["Verify cited claims<br/>LLM judge"]
     citations --> completeness["Assess completeness<br/>LLM judge"]
     abstain --> score["Calculate final confidence locally<br/>append turn to history"]
@@ -119,7 +119,7 @@ Open the dashboard at <http://localhost:8501>. The API health check is <http://l
 - Follow-up questions keep their context. **New conversation** starts a fresh one.
 - To ingest another Markdown, text, HTML, or PDF file, open <http://localhost:8000/docs>, expand `POST /v1/ingest`, select the file and chunking strategy, then execute the request. The API also supports `/v1/documents`, `/v1/ask`, and `/v1/compare`.
 - The default reranker downloads its cross-encoder model the first time it is used; that first query may need network access. Set `RERANKER_ENABLED=false` in `.env` to disable it for a lightweight local run, then restart the API.
-- To rebuild embeddings from the documents already indexed, run `python -m rag_pipeline.reindex`. This also requires the API key for OpenAI embeddings.
+- To rebuild embeddings from the documents already indexed, run `python -m rag_pipeline.reindex`. This also requires the API key for Gemini embeddings.
 
 ## Deploy to Streamlit Community Cloud
 
@@ -138,7 +138,7 @@ OPENAI_API_KEY = "your-gemini-api-key"
 
 ### Run offline tests
 
-These tests use deterministic local fakes and do not call OpenAI:
+These tests use deterministic local fakes and do not call Gemini:
 
 ```powershell
 python -m pytest
@@ -172,7 +172,7 @@ If `API_KEY` is configured, add `-Headers @{ "X-API-Key" = "<your API key>" }` t
 python -m rag_pipeline.evaluation.run
 ```
 
-This runs the 50-case golden set over **fixed**, **recursive**, and **semantic** chunking strategies, using hybrid retrieval for each. It writes JSON details and a Markdown comparison under `data/evaluation/results/`. Unlike the offline tests, this evaluation calls OpenAI for embeddings, answers, and LLM judging, so it requires `OPENAI_API_KEY`, can make many model calls, and may incur API costs. The report contains measured results from your run; no benchmark scores are assumed or prefilled.
+This runs the 50-case golden set over **fixed**, **recursive**, and **semantic** chunking strategies, using hybrid retrieval for each. It writes JSON details and a Markdown comparison under `data/evaluation/results/`. Unlike the offline tests, this evaluation calls Gemini for embeddings, answers, and LLM judging, so it requires `OPENAI_API_KEY`, can make many model calls, and may incur API costs. The report contains measured results from your run; no benchmark scores are assumed or prefilled.
 
 ## LangGraph local development
 
@@ -182,7 +182,7 @@ The root `langgraph.json` points the LangGraph CLI at the same compiled workflow
 python -m langgraph_cli dev
 ```
 
-Open the Studio URL printed by the CLI to inspect `internal_docs_rag`; the server and graph visualization start without an OpenAI key. Invoking the graph requires `OPENAI_API_KEY` and an indexed corpus. This is local development mode, not a LangSmith-hosted deployment.
+Open the Studio URL printed by the CLI to inspect `internal_docs_rag`; the server and graph visualization start without a Gemini key. Invoking the graph requires `OPENAI_API_KEY` and an indexed corpus. This is local development mode, not a LangSmith-hosted deployment.
 
 ## Repository layout
 
@@ -217,9 +217,9 @@ Errors return `{"detail": "message"}`, except field validation, where `detail` i
 | 413 | Request or upload is too large |
 | 422 | Invalid fields, or an unsupported or unreadable document |
 | 500 | Unexpected failure; details are only in the server logs |
-| 502 | OpenAI rejected the request or could not be reached |
-| 503 | Missing or invalid configuration, or the OpenAI rate limit or quota was reached |
-| 504 | OpenAI timed out |
+| 502 | Gemini rejected the request or could not be reached |
+| 503 | Missing or invalid configuration, or the Gemini rate limit or quota was reached |
+| 504 | Gemini timed out |
 
 Set `API_KEY` to require `X-API-Key` authentication. Production startup requires both `API_KEY` (at least 32 characters) and `OPENAI_API_KEY`, and rejects wildcard CORS. Uploads are size-limited; raw uploads and immutable index generations are stored under `DATA_DIR`.
 

@@ -12,7 +12,7 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
-Tests should be deterministic and should not require an OpenAI API key. Keep
+Tests should be deterministic and should not require a Gemini API key. Keep
 secrets in `.env` or your local environment; never commit credentials, runtime
 indexes, or evaluation results.
 

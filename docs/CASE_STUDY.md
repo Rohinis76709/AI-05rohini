@@ -8,7 +8,7 @@ Internal technical documents contain both conceptual explanations and exact iden
 
 This project indexes Markdown, plain text, HTML, and PDF documents. It stores content-addressed raw uploads and immutable, versioned FAISS snapshots; it builds BM25 from the same chunk set. Fixed-size, heading-aware recursive, and embedding-similarity semantic chunking are switchable. Cosine-similarity deduplication avoids storing near-identical chunks.
 
-Queries use dense and sparse top-k retrieval, configurable weighted Reciprocal Rank Fusion, a cross-encoder second pass, and a grounded OpenAI answer with numbered evidence. A judge checks each claim-citation pair and answer completeness. Retrieval, citation coverage, and completeness appear separately in the confidence breakdown. Low-confidence questions receive an explicit abstention.
+Queries use dense and sparse top-k retrieval, configurable weighted Reciprocal Rank Fusion, a cross-encoder second pass, and a grounded Gemini answer with numbered evidence. A judge checks each claim-citation pair and answer completeness. Retrieval, citation coverage, and completeness appear separately in the confidence breakdown. Low-confidence questions receive an explicit abstention.
 
 The workflow uses a Pydantic `BaseModel` as LangGraph state and `MemorySaver` for in-process conversation checkpoints, bounded to 20 turns. FastAPI exposes ingestion, asking, comparison, and document inventory endpoints; Streamlit exposes ranked chunks, citation checks, and hybrid-versus-dense comparison.
 
